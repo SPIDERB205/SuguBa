@@ -2130,3 +2130,7 @@ body{background:#f7f7fb;color:var(--suguba-ink)}
     grid-template-columns: repeat(7, minmax(142px, 1fr));
   }
 }
+
+
+/* Order details now open in a modal, so the list uses the full workspace width. */
+.orders-module { grid-template-columns: minmax(0, 1fr); }
