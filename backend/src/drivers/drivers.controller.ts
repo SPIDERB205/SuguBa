@@ -42,6 +42,11 @@ export class DriversController {
     return this.driversService.list(user, query);
   }
 
+  @Get('available-for-assignment')
+  listAvailableForAssignment(@CurrentUser() user: RequestUser) {
+    return this.driversService.listAvailableForAssignment(user);
+  }
+
   @Get(':id')
   findOne(@CurrentUser() user: RequestUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.driversService.findOne(user, id);
