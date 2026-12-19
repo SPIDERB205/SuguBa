@@ -3,7 +3,7 @@ import type { CartLine } from '../types/marketplace';
 
 export type CheckoutPayload = {
   idempotencyKey: string;
-  paymentMethod: 'CASH_ON_DELIVERY';
+  paymentMethod: 'CASH_ON_DELIVERY' | 'MOBILE_MONEY';
   deliveryAddress: string;
   deliveryNeighborhood?: string;
   deliveryLatitude?: number;
@@ -28,10 +28,11 @@ export function buildCheckoutPayload(
   cart: CartLine[],
   destination: CheckoutDestination,
   idempotencyKey: string,
+  paymentMethod: CheckoutPayload['paymentMethod'] = 'CASH_ON_DELIVERY',
 ): CheckoutPayload {
   return {
     idempotencyKey,
-    paymentMethod: 'CASH_ON_DELIVERY',
+    paymentMethod,
     deliveryAddress: destination.deliveryAddress.trim(),
     ...(destination.deliveryNeighborhood.trim()
       ? { deliveryNeighborhood: destination.deliveryNeighborhood.trim() } : {}),
