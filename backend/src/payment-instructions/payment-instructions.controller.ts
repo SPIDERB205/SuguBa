@@ -20,6 +20,7 @@ import { PaymentInstructionsService } from './payment-instructions.service';
 const updateSchema = z.object({
   orangePhone: z.string().regex(/^\d{8,15}$/),
   moovPhone: z.string().regex(/^\d{8,15}$/),
+  wavePhone: z.string().max(15).regex(/^\d{8,15}$/).or(z.literal('')),
   orangeHolderName: z.string().max(120),
   moovHolderName: z.string().max(120),
   waveHolderName: z.string().max(120),
