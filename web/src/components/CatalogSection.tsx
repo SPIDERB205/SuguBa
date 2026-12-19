@@ -98,6 +98,7 @@ export default function CatalogSection({
                     <article key={product.id} className="catalog-product-card">
                       <button type="button" className="catalog-product-image" onClick={() => onOpenProduct(product)}>
                         <img src={product.images[0]?.url || marketImages.textile} alt={product.name} loading="lazy" decoding="async" />
+                        {product.promotion && <span className="catalog-promo-badge">{product.promotion.discountType === 'PERCENTAGE' ? `-${Number(product.promotion.discountValue)}%` : `-${money(product.promotion.discountValue)}`}</span>}
                         <span className="catalog-product-category">{product.category?.name ?? product.shopCategory?.name ?? 'Catalogue'}</span>
                       </button>
                       <h4><button type="button" onClick={() => onOpenProduct(product)}>{product.name}</button></h4>
