@@ -92,7 +92,7 @@ export class PaymentInstructionsService {
   }
 
   async updateSettings(input: UpdatePaymentInstructionsInput, actor: RequestUser) {
-    if (!/^\\d{8,15}$/.test(input.orangePhone) || !/^\\d{8,15}$/.test(input.moovPhone) || (input.waveEnabled && !/^\\d{8,15}$/.test(input.wavePhone))) {
+    if (!/^\d{8,15}$/.test(input.orangePhone) || !/^\d{8,15}$/.test(input.moovPhone) || (input.waveEnabled && !/^\d{8,15}$/.test(input.wavePhone))) {
       throw new BadRequestException('Les numéros doivent contenir uniquement 8 à 15 chiffres.');
     }
 
