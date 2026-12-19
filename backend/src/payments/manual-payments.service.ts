@@ -11,6 +11,7 @@ import { extname, join, resolve } from 'path';
 import { RequestUser } from '../common/types/request-user.type';
 import { calculateCommission } from '../commissions/commission-calculator.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { OrdersService } from '../orders/orders.service';
 
 type ProofFile = { buffer: Buffer; mimetype: string; originalname: string; size: number };
 const MAX_PROOF_SIZE = 5 * 1024 * 1024;
@@ -21,7 +22,7 @@ const PRIVATE_DIR = () => resolve(process.env.PRIVATE_UPLOAD_DIR || join(process
 
 @Injectable()
 export class ManualPaymentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly ordersService: OrdersService) {}
 
   private assertProvider(provider: PaymentProvider) {
     if (provider !== PaymentProvider.ORANGE_MONEY && provider !== PaymentProvider.MOOV_MONEY) {
@@ -252,6 +253,9 @@ export class ManualPaymentsService {
         select:{id:true,status:true,reviewedAt:true,reviewedById:true,orderId:true,orderGroupId:true},
       });
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    if (result.status === ManualPaymentStatus.APPROVED) {
+      for (const order of target.orders) await this.ordersService.suggestDriverForOrder(order.id);
+    }
     return result;
   }
 
