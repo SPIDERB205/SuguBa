@@ -22,8 +22,10 @@ const updateSchema = z.object({
   moovPhone: z.string().regex(/^\d{8,15}$/),
   orangeHolderName: z.string().max(120),
   moovHolderName: z.string().max(120),
+  waveHolderName: z.string().max(120),
   orangeEnabled: z.boolean(),
   moovEnabled: z.boolean(),
+  waveEnabled: z.boolean(),
   instructions: z.string().min(10).max(1000),
   reason: z.string().trim().min(5).max(500),
 });
