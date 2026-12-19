@@ -84,6 +84,28 @@ describe('Delivery OTP security', () => {
     expect(data.deliveryOtpAttempts).toBe(0);
   });
 
+  it('rejects an OTP request when a concurrent request wins the cooldown update', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(makeOrder()), updateMany },
+    } as unknown as PrismaService);
+
+    await expect(service.requestDeliveryOtp(
+      { id: 'customer-1', role: Role.CLIENT } as any,
+      'order-1',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'order-1',
+        customerId: 'customer-1',
+        status: OrderStatus.DELIVERING,
+        driverId: { not: null },
+        OR: expect.any(Array),
+      }),
+    }));
+  });
+
   it('does not let another customer request the order OTP', async () => {
     const updateMany = jest.fn();
     const service = new DeliveryService({
