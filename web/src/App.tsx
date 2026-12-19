@@ -335,6 +335,7 @@ export default function App() {
         onDeliveryAddressChange={setDeliveryAddress}
         onDeliveryNeighborhoodChange={setDeliveryNeighborhood}
         onDeliveryNotesChange={setDeliveryNotes}
+        onClearLocation={() => { setDeliveryLatitude(null); setDeliveryLongitude(null); }}
         onUseCurrentLocation={() => {
           if (!navigator.geolocation) { setError('La géolocalisation n’est pas disponible sur cet appareil.'); return; }
           navigator.geolocation.getCurrentPosition(
@@ -379,6 +380,11 @@ export default function App() {
           setToken('');
           setUser(null);
           setCart([]);
+          setDeliveryAddress('');
+          setDeliveryNeighborhood('');
+          setDeliveryLatitude(null);
+          setDeliveryLongitude(null);
+          setDeliveryNotes('');
           setOrders([]);
           clearRelatedSessionData();
           setUncertain(false);
