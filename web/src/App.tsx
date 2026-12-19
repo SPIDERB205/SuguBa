@@ -138,7 +138,7 @@ export default function App() {
     setView('shop');
   };
 
-  const { checkout, submitting, uncertain, uncertainShop, setUncertain } = useCheckout({
+  const { checkout, submitting, uncertain, uncertainShop, setUncertain, paymentOperators, paymentStep, paymentSubmitting, submitManualPayment } = useCheckout({
     token,
     cart,
     deliveryAddress,
@@ -348,6 +348,9 @@ export default function App() {
         deliveryNotes={deliveryNotes}
         uncertain={uncertain}
         uncertainShop={uncertainShop}
+        paymentOperators={paymentOperators}
+        paymentStep={paymentStep}
+        paymentSubmitting={paymentSubmitting}
         onQuantityChange={(variantId, delta) => setCart((current) => current.map((item) =>
           item.variant.id === variantId ? { ...item, quantity: item.quantity + delta } : item
         ))}
@@ -364,7 +367,8 @@ export default function App() {
             { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
           );
         }}
-        onCheckout={() => void checkout()}
+        onCheckout={(paymentMethod, provider) => void checkout(paymentMethod, provider)}
+        onSubmitPayment={(input) => void submitManualPayment(input)}
         onViewOrders={() => setView('orders')}
         onResume={() => setUncertain(false)}
         onLogin={() => setView('account')}
