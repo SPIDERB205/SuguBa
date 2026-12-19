@@ -319,6 +319,13 @@ export const createCheckoutSchema = z.object({
   promoCode: z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_-]+$/).optional(),
   items: z.array(createOrderItemSchema).min(1).max(100),
 }).superRefine((value, ctx) => {
+  if ((value.deliveryLatitude === undefined) !== (value.deliveryLongitude === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['deliveryLatitude'],
+      message: 'La latitude et la longitude doivent être fournies ensemble.',
+    });
+  }
   const variants = new Set<string>();
   for (const [index, item] of value.items.entries()) {
     if (variants.has(item.variantId)) {
