@@ -307,7 +307,7 @@ export class OrdersService {
             data: {
               customerId, orderGroupId: createdGroup.id, shopId,
               paymentMethod: dto.paymentMethod,
-              deliveryAddress: dto.deliveryAddress.trim(),
+              deliveryAddress: dto.deliveryAddress?.trim() || null,
               deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
               deliveryLatitude: dto.deliveryLatitude ?? null,
               deliveryLongitude: dto.deliveryLongitude ?? null,
