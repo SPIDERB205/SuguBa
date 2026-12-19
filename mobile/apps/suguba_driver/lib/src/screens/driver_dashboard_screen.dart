@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -299,7 +300,9 @@ class _DocumentTile extends StatelessWidget {
 
 class _DriverOrder {
   const _DriverOrder({required this.id, required this.status, required this.shopName,
-    required this.customerName, required this.paymentMethod, required this.totalAmount});
+    required this.customerName, required this.paymentMethod, required this.totalAmount,
+    required this.deliveryAddress, required this.deliveryNeighborhood,
+    required this.deliveryLatitude, required this.deliveryLongitude});
   factory _DriverOrder.fromJson(Map<String, dynamic> json) {
     int amount(dynamic value) => value is num ? value.toInt() : int.tryParse(value?.toString() ?? '') ?? 0;
     final shop = Map<String, dynamic>.from(json['shop'] as Map? ?? const {});
@@ -311,9 +314,15 @@ class _DriverOrder {
       customerName: customer['name'] as String? ?? 'Client',
       paymentMethod: json['paymentMethod'] as String? ?? '',
       totalAmount: amount(json['totalAmount']),
+      deliveryAddress: json['deliveryAddress'] as String? ?? '',
+      deliveryNeighborhood: json['deliveryNeighborhood'] as String? ?? '',
+      deliveryLatitude: (json['deliveryLatitude'] as num?)?.toDouble(),
+      deliveryLongitude: (json['deliveryLongitude'] as num?)?.toDouble(),
     );
   }
   final String id, status, shopName, customerName, paymentMethod;
+  final String deliveryAddress, deliveryNeighborhood;
+  final double? deliveryLatitude, deliveryLongitude;
   final int totalAmount;
 }
 
@@ -443,6 +452,40 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
     }
   }
 
+  Future<void> _navigateToCustomer(Map<String, dynamic> order) async {
+    final address = (order['deliveryAddress'] as String? ?? '').trim();
+    final neighborhood = (order['deliveryNeighborhood'] as String? ?? '').trim();
+    final latitude = (order['deliveryLatitude'] as num?)?.toDouble();
+    final longitude = (order['deliveryLongitude'] as num?)?.toDouble();
+    final hasCoordinates = latitude != null && longitude != null;
+    final destination = hasCoordinates
+      ? '${latitude.toString()},${longitude.toString()}'
+      : [address, neighborhood, 'Bamako, Mali'].where((part) => part.isNotEmpty).join(', ');
+    if (destination.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aucune adresse de livraison n’est enregistrée pour cette commande.')),
+      );
+      return;
+    }
+    final uri = Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'destination': destination,
+      'travelmode': 'driving',
+    });
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Impossible d’ouvrir une application de navigation sur ce téléphone.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ouverture de la navigation impossible.')),
+      );
+    }
+  }
+
   Future<void> _startDelivery() async {
     setState(() => _busy = true);
     try {
@@ -522,6 +565,12 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
     final items = order?['items'] as List? ?? const [];
     final shop = Map<String, dynamic>.from(order?['shop'] as Map? ?? const {});
     final customer = Map<String, dynamic>.from(order?['customer'] as Map? ?? const {});
+    final deliveryAddress = (order?['deliveryAddress'] as String? ?? '').trim();
+    final deliveryNeighborhood = (order?['deliveryNeighborhood'] as String? ?? '').trim();
+    final deliveryLatitude = (order?['deliveryLatitude'] as num?)?.toDouble();
+    final deliveryLongitude = (order?['deliveryLongitude'] as num?)?.toDouble();
+    final hasDestination = deliveryAddress.isNotEmpty ||
+      (deliveryLatitude != null && deliveryLongitude != null);
     return Scaffold(
       appBar: AppBar(title: const Text('Détail de la livraison')),
       body: _loading
@@ -537,9 +586,28 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
               Card(child: Column(children: [
                 ListTile(leading: const Icon(Icons.storefront_outlined), title: Text(shop['name'] as String? ?? 'Boutique')),
                 ListTile(leading: const Icon(Icons.person_outline), title: Text(customer['name'] as String? ?? 'Client')),
+                ListTile(
+                  leading: const Icon(Icons.location_on_outlined),
+                  title: Text(deliveryAddress.isEmpty ? 'Adresse non renseignée' : deliveryAddress),
+                  subtitle: deliveryNeighborhood.isEmpty ? null : Text(deliveryNeighborhood),
+                ),
+                if (deliveryLatitude != null && deliveryLongitude != null)
+                  ListTile(
+                    leading: const Icon(Icons.my_location),
+                    title: Text('${deliveryLatitude.toStringAsFixed(6)}, ${deliveryLongitude.toStringAsFixed(6)}'),
+                  ),
                 ListTile(leading: const Icon(Icons.payments_outlined), title: Text(order?['paymentMethod'] as String? ?? 'Paiement')),
                 ListTile(leading: const Icon(Icons.receipt_long_outlined), title: Text('${order?['totalAmount'] ?? '—'} F CFA')),
               ])),
+              if (hasDestination)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : () => _navigateToCustomer(order!),
+                    icon: const Icon(Icons.navigation_outlined),
+                    label: const Text('Naviguer vers le client'),
+                  ),
+                ),
               Text('Articles', style: Theme.of(context).textTheme.titleLarge),
               ...items.map((raw) {
                 final item = Map<String, dynamic>.from(raw as Map);
