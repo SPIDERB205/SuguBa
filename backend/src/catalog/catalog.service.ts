@@ -135,6 +135,11 @@ export class CatalogService {
       isPublished: true,
       shop: publicShopWhere(),
     };
+    const now = new Date();
+    const activePromotions = await this.prisma.promotion.findMany({
+      where: { scope: { in: ['PLATFORM', 'SHOP'] }, status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gt: now } },
+      select: { id: true, name: true, scope: true, shopId: true, discountType: true, discountValue: true, productIds: true },
+    });
 
     if (query.categoryId) {
       where.categoryId = query.categoryId;
@@ -233,7 +238,7 @@ export class CatalogService {
         const difference = minimumPrice(left) - minimumPrice(right);
         return sort === 'price_asc' ? difference : -difference;
       });
-      const items = this.withProductRatings(allItems).slice((page - 1) * pageSize, page * pageSize);
+      const items = this.withProductPromotions(this.withProductRatings(allItems), activePromotions).slice((page - 1) * pageSize, page * pageSize);
       return { items, total, page, pageSize };
     }
 
@@ -255,7 +260,7 @@ export class CatalogService {
       this.prisma.product.count({ where }),
     ]);
 
-    return { items: this.withProductRatings(items), total, page, pageSize };
+    return { items: this.withProductPromotions(this.withProductRatings(items), activePromotions), total, page, pageSize };
   }
 
   publicCategories() {
@@ -341,6 +346,26 @@ export class CatalogService {
     });
   }
 
+  private withProductPromotions<T extends { id: string; shopId: string }>(products: T[], promotions: Array<{
+    id: string; name: string; scope: string; shopId: string | null;
+    discountType: string; discountValue: Prisma.Decimal; productIds: string[];
+  }>) {
+    return products.map((product) => {
+      const applicable = promotions.filter((promotion) =>
+        (promotion.scope === 'PLATFORM' || promotion.shopId === product.shopId) &&
+        (promotion.productIds.length === 0 || promotion.productIds.includes(product.id)),
+      );
+      const percentage = applicable.filter((promotion) => promotion.discountType === 'PERCENTAGE')
+        .sort((a, b) => Number(b.discountValue) - Number(a.discountValue))[0];
+      const fixed = applicable.filter((promotion) => promotion.discountType === 'FIXED')
+        .sort((a, b) => Number(b.discountValue) - Number(a.discountValue))[0];
+      const selected = percentage ?? fixed;
+      return { ...product, promotion: selected ? {
+        id: selected.id, name: selected.name, discountType: selected.discountType,
+        discountValue: Number(selected.discountValue),
+      } : null };
+    });
+  }
   private withProductRatings<T extends { reviews: Array<{ rating: number }> }>(products: T[]) {
     return products.map(({ reviews, ...product }) => ({
       ...product,
