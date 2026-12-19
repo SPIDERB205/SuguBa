@@ -404,7 +404,7 @@ export default function App() {
           window.localStorage.removeItem('suguba.customer.access_token');
           setToken('');
           setUser(null);
-          setCart([]);
+          // Le panier est conservé localement lors de la déconnexion.
           setDeliveryAddress('');
           setDeliveryNeighborhood('');
           setDeliveryLatitude(null);
