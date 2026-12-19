@@ -431,6 +431,10 @@ model OrderGroup {
   discountAmount    Decimal          @default(0) @db.Decimal(14, 2)
   deliveryFee       Decimal          @default(0) @db.Decimal(14, 2)
   totalAmount       Decimal          @default(0) @db.Decimal(14, 2)
+  deliveryAddress   String?
+  deliveryNeighborhood String?
+  deliveryLatitude  Float?
+  deliveryLongitude Float?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -466,6 +470,10 @@ model Order {
   deliveryOtpAttempts        Int                         @default(0)
   deliveryOtpVerifiedAt      DateTime?
   deliveryConfirmationMethod DeliveryConfirmationMethod?
+  deliveryAddress            String?
+  deliveryNeighborhood       String?
+  deliveryLatitude           Float?
+  deliveryLongitude          Float?
   notes                      String?
   cancellationReason         String?
   createdAt                  DateTime                    @default(now())
