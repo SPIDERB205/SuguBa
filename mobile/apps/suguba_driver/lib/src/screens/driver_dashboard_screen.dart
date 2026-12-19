@@ -173,6 +173,13 @@ class _DriverDashboardScreenState extends ConsumerState<DriverDashboardScreen> w
     return Scaffold(appBar: AppBar(title: const Text('Mes justificatifs'),
       actions: [
         IconButton(
+          tooltip: 'Mes livraisons',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const DriverDeliveriesScreen()),
+          ),
+          icon: const Icon(Icons.local_shipping_outlined),
+        ),
+        IconButton(
           tooltip: 'Mes collectes COD',
           onPressed: () => Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const CashCollectionsScreen()),
@@ -248,4 +255,274 @@ class _DocumentTile extends StatelessWidget {
       ]), isThreeLine: true));
   }
   String _date(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+}
+
+
+class _DriverOrder {
+  const _DriverOrder({required this.id, required this.status, required this.shopName,
+    required this.customerName, required this.paymentMethod, required this.totalAmount});
+  factory _DriverOrder.fromJson(Map<String, dynamic> json) {
+    int amount(dynamic value) => value is num ? value.toInt() : int.tryParse(value?.toString() ?? '') ?? 0;
+    final shop = Map<String, dynamic>.from(json['shop'] as Map? ?? const {});
+    final customer = Map<String, dynamic>.from(json['customer'] as Map? ?? const {});
+    return _DriverOrder(
+      id: json['id'] as String,
+      status: json['status'] as String? ?? 'UNKNOWN',
+      shopName: shop['name'] as String? ?? 'Boutique',
+      customerName: customer['name'] as String? ?? 'Client',
+      paymentMethod: json['paymentMethod'] as String? ?? '',
+      totalAmount: amount(json['totalAmount']),
+    );
+  }
+  final String id, status, shopName, customerName, paymentMethod;
+  final int totalAmount;
+}
+
+class DriverDeliveriesScreen extends ConsumerStatefulWidget {
+  const DriverDeliveriesScreen({super.key});
+  @override
+  ConsumerState<DriverDeliveriesScreen> createState() => _DriverDeliveriesScreenState();
+}
+
+class _DriverDeliveriesScreenState extends ConsumerState<DriverDeliveriesScreen> {
+  bool _loading = true;
+  String? _error;
+  List<_DriverOrder> _orders = const [];
+
+  String _money(int value) {
+    final digits = value.toString();
+    final out = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) out.write(' ');
+      out.write(digits[i]);
+    }
+    return '$out F CFA';
+  }
+
+  Future<void> _load() async {
+    if (mounted) setState(() { _loading = true; _error = null; });
+    try {
+      final result = await ref.read(driverApiClientProvider).request<Map<String, dynamic>>(
+        path: '/orders',
+        queryParameters: {'page': 1, 'limit': 50},
+        parser: (data) => Map<String, dynamic>.from(data as Map),
+      );
+      final items = (result['items'] as List? ?? const [])
+        .map((row) => _DriverOrder.fromJson(Map<String, dynamic>.from(row as Map)))
+        .where((order) => order.status == 'CONFIRMED' || order.status == 'DELIVERING')
+        .toList();
+      if (mounted) setState(() => _orders = items);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void initState() { super.initState(); Future.microtask(_load); }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Mes livraisons'), actions: [
+      IconButton(tooltip: 'Actualiser', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
+    ]),
+    body: RefreshIndicator(onRefresh: _load, child: _loading && _orders.isEmpty
+      ? ListView(children: const [SizedBox(height: 220, child: Center(child: CircularProgressIndicator()))])
+      : _error != null && _orders.isEmpty
+        ? ListView(padding: const EdgeInsets.all(20), children: [
+            const Icon(Icons.cloud_off_outlined, size: 44),
+            const SizedBox(height: 12),
+            Text(_error!, textAlign: TextAlign.center),
+            Center(child: TextButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Réessayer'))),
+          ])
+        : _orders.isEmpty
+          ? ListView(padding: const EdgeInsets.all(24), children: const [
+              Icon(Icons.local_shipping_outlined, size: 48),
+              SizedBox(height: 12),
+              Text('Aucune livraison ne vous est affectée pour le moment.', textAlign: TextAlign.center),
+            ])
+          : ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: _orders.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final order = _orders[index];
+                final active = order.status == 'DELIVERING';
+                return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.storefront_outlined, size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(order.shopName, style: Theme.of(context).textTheme.titleMedium)),
+                      Chip(label: Text(active ? 'En cours' : 'À démarrer'),
+                        visualDensity: VisualDensity.compact),
+                    ]),
+                    Text('Commande ${order.id.substring(0, 8)} · ${order.customerName}'),
+                    const SizedBox(height: 6),
+                    Text(_money(order.totalAmount), style: Theme.of(context).textTheme.titleSmall),
+                    const SizedBox(height: 10),
+                    Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => DriverDeliveryDetailScreen(orderId: order.id, onChanged: _load),
+                      )),
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                      label: const Text('Ouvrir la livraison'),
+                    )),
+                  ],
+                )));
+              },
+            )),
+  );
+}
+
+class DriverDeliveryDetailScreen extends ConsumerStatefulWidget {
+  const DriverDeliveryDetailScreen({super.key, required this.orderId, required this.onChanged});
+  final String orderId;
+  final Future<void> Function() onChanged;
+  @override
+  ConsumerState<DriverDeliveryDetailScreen> createState() => _DriverDeliveryDetailScreenState();
+}
+
+class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetailScreen> {
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  Map<String, dynamic>? _order;
+
+  Future<void> _load() async {
+    try {
+      final result = await ref.read(driverApiClientProvider).request<Map<String, dynamic>>(
+        path: '/orders/${widget.orderId}',
+        parser: (data) => Map<String, dynamic>.from(data as Map),
+      );
+      if (mounted) setState(() { _order = result; _error = null; });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _startDelivery() async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(driverApiClientProvider).request<Map<String, dynamic>>(
+        method: 'PATCH', path: '/orders/${widget.orderId}/status',
+        data: {'status': 'DELIVERING'},
+        parser: (data) => Map<String, dynamic>.from(data as Map),
+      );
+      await _load();
+      await widget.onChanged();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Livraison démarrée.')),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmWithOtp() async {
+    final controller = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    final otp = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirmer la remise au client'),
+        content: Form(key: formKey, child: TextFormField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          decoration: const InputDecoration(labelText: 'Code à 6 chiffres', border: OutlineInputBorder()),
+          validator: (value) => RegExp(r'^\\d{6}$').hasMatch(value?.trim() ?? '')
+            ? null : 'Saisissez le code à 6 chiffres communiqué par le client.',
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+          FilledButton(onPressed: () {
+            if (formKey.currentState!.validate()) Navigator.pop(ctx, controller.text.trim());
+          }, child: const Text('Confirmer')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (otp == null) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(driverApiClientProvider).request<Map<String, dynamic>>(
+        method: 'POST', path: '/delivery/orders/${widget.orderId}/confirm',
+        data: {'otp': otp},
+        parser: (data) => Map<String, dynamic>.from(data as Map),
+      );
+      await _load();
+      await widget.onChanged();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Livraison confirmée.')),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void initState() { super.initState(); Future.microtask(_load); }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = _order;
+    final status = order?['status'] as String? ?? '';
+    final items = order?['items'] as List? ?? const [];
+    final shop = Map<String, dynamic>.from(order?['shop'] as Map? ?? const {});
+    final customer = Map<String, dynamic>.from(order?['customer'] as Map? ?? const {});
+    return Scaffold(
+      appBar: AppBar(title: const Text('Détail de la livraison')),
+      body: _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+          ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(_error!, textAlign: TextAlign.center)))
+          : ListView(padding: const EdgeInsets.all(16), children: [
+              Card(child: ListTile(
+                title: Text('Commande ${widget.orderId.substring(0, 8)}'),
+                subtitle: Text('Statut : $status'),
+                trailing: IconButton(tooltip: 'Actualiser', onPressed: _load, icon: const Icon(Icons.refresh)),
+              )),
+              Card(child: Column(children: [
+                ListTile(leading: const Icon(Icons.storefront_outlined), title: Text(shop['name'] as String? ?? 'Boutique')),
+                ListTile(leading: const Icon(Icons.person_outline), title: Text(customer['name'] as String? ?? 'Client')),
+                ListTile(leading: const Icon(Icons.payments_outlined), title: Text(order?['paymentMethod'] as String? ?? 'Paiement')),
+                ListTile(leading: const Icon(Icons.receipt_long_outlined), title: Text('${order?['totalAmount'] ?? '—'} F CFA')),
+              ])),
+              Text('Articles', style: Theme.of(context).textTheme.titleLarge),
+              ...items.map((raw) {
+                final item = Map<String, dynamic>.from(raw as Map);
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(item['product'] is Map
+                    ? (item['product']['name'] as String? ?? 'Article') : 'Article'),
+                  subtitle: Text('Quantité : ${item['quantity'] ?? '—'}'),
+                );
+              }),
+              const SizedBox(height: 12),
+              if (status == 'CONFIRMED')
+                FilledButton.icon(
+                  onPressed: _busy ? null : _startDelivery,
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(_busy ? 'Mise à jour…' : 'Démarrer la livraison'),
+                ),
+              if (status == 'DELIVERING')
+                FilledButton.icon(
+                  onPressed: _busy ? null : _confirmWithOtp,
+                  icon: const Icon(Icons.verified_outlined),
+                  label: Text(_busy ? 'Confirmation…' : 'Confirmer avec le code client'),
+                ),
+              if (status == 'DELIVERED')
+                const ListTile(leading: Icon(Icons.check_circle, color: Colors.green), title: Text('Livraison terminée')),
+            ]),
+    );
+  }
 }
