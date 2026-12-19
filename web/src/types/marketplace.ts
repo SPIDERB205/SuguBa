@@ -21,6 +21,7 @@ export type Product = {
   variants: Variant[];
   ratingAverage: number | null;
   ratingCount: number;
+  promotion?: { id: string; name: string; discountType: 'PERCENTAGE' | 'FIXED'; discountValue: number } | null;
 };
 export type Shop = {
   id: string;
