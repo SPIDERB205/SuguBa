@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/types/request-user.type';
+import { getEffectiveShopPermissions } from '../lib/permissions';
 
 @Injectable()
 export class NotificationsService {
@@ -51,4 +52,21 @@ export async function notifyAdmins(
   await prisma.notification.createMany({
     data: admins.map(({ id }) => ({ userId: id, ...notification })),
   });
+}
+
+
+export async function notifyShopMembers(prisma: PrismaService, shopId: string, requiredPermission: string, notification: { type: string; title: string; message: string; link?: string }) {
+  const shop = await prisma.shop.findUnique({ where: { id: shopId }, select: {
+    userId: true, user: { select: { role: true, status: true } },
+    members: { where: { isActive: true, user: { status: 'ACTIVE' } }, select: { userId: true, role: true, customPermissions: true } },
+  } });
+  if (!shop) return;
+  const recipients = new Set<string>();
+  if (shop.user?.role === 'MERCHANT' && shop.user.status === 'ACTIVE') recipients.add(shop.userId);
+  for (const member of shop.members ?? []) {
+    if (getEffectiveShopPermissions(member.role, member.customPermissions).includes(requiredPermission)) {
+      recipients.add(member.userId);
+    }
+  }
+  if (recipients.size) await prisma.notification.createMany({ data: [...recipients].map((userId) => ({ userId, ...notification })) });
 }

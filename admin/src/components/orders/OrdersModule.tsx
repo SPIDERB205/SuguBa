@@ -16,6 +16,7 @@ import OrderDisputePanel from './OrderDisputePanel';
 import DriverAssignmentDialog from './DriverAssignmentDialog';
 import OrderCancelDialog from './OrderCancelDialog';
 import OrderActionButtons from './OrderActionButtons';
+import CodRefundPanel from './CodRefundPanel';
 
 type Props = { search: string; canAssignDriver: boolean; canChangeStatus: boolean; canCancel: boolean };
 
@@ -75,6 +76,18 @@ export default function OrdersModule({ search, canAssignDriver, canChangeStatus,
     finally { setBusy(false); }
   };
 
+  const recordCodRefund = async (input: { productAmount: number; deliveryAmount: number; reason: string; reference: string; idempotencyKey: string }) => {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await apiRequest(`/admin/orders/${selected.id}/cod-refunds`, jsonOptions('POST', input));
+      await open(selected);
+      await load();
+    } catch (reasonError) {
+      throw reasonError instanceof Error ? reasonError : new Error('Enregistrement du remboursement COD impossible.');
+    } finally { setBusy(false); }
+  };
+
   const changeStatus = async (next: string, reason?: string) => {
     if (!selected) return;
     const body: { status: string; reason?: string } = { status: next };
@@ -109,6 +122,7 @@ export default function OrdersModule({ search, canAssignDriver, canChangeStatus,
           </dl>
           <OrderItems items={selected.items ?? []} />
           <OrderPaymentPanel order={selected} />
+          {canChangeStatus && selected.paymentMethod === 'CASH_ON_DELIVERY' && <CodRefundPanel order={selected} busy={busy} onSubmit={recordCodRefund} />}
           <OrderDeliveryPanel order={selected} />
           <OrderMap />
           <OrderDisputePanel claims={selected.claims} />

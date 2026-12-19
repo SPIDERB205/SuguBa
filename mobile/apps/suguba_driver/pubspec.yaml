@@ -1,0 +1,21 @@
+name: suguba_driver
+description: "Application mobile dédiée aux livreurs SuguBa."
+publish_to: 'none'
+version: 1.0.0+1
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  file_picker: ^10.3.7
+  dio: ^5.8.0+1
+  geolocator: ^14.0.2
+  suguba_shared:
+    path: ../../packages/suguba_shared
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true

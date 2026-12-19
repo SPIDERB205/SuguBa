@@ -1,0 +1,16 @@
+# SuguBa Livreur
+
+Application Flutter séparée pour les comptes `DRIVER`. Elle réutilise `suguba_shared` pour le client HTTP et le stockage sécurisé du JWT, sans dépendre d'une boutique.
+
+Fonctions : connexion téléphone/mot de passe, contrôle du rôle via `GET /auth/me`, consultation `GET /drivers/me/documents`, dépôt `POST /drivers/me/documents`, suivi des statuts et motifs. Un nouveau dépôt après refus conserve l'historique précédent côté serveur.
+
+Formats PDF/JPG/PNG, limite 10 Mo.
+
+La couche Dart est ajoutée ici. Générer les plateformes natives Android/iOS depuis ce dossier avant le lancement :
+
+```powershell
+cd mobile\apps\suguba_driver
+flutter create --platforms=android,ios .
+flutter pub get
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3000/api/v1
+```

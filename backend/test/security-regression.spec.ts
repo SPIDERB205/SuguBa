@@ -105,7 +105,7 @@ describe('security regressions', () => {
   it('lists only public shops with explicitly selected public fields', async () => {
     const prisma = {
       shop: {
-        findMany: jest.fn().mockResolvedValue([{ id: 'shop-1', name: 'Boutique' }]),
+        findMany: jest.fn().mockResolvedValue([{ id: 'shop-1', name: 'Boutique', bannerUrl: null, bannerUrls: [] }]),
         count: jest.fn().mockResolvedValue(1),
       },
     };
@@ -122,10 +122,15 @@ describe('security regressions', () => {
       neighborhood: true,
       region: true,
       isVerified: true,
+      bannerUrl: true,
+      bannerUrls: true,
+      openingHours: true,
+      weeklyHours: true,
+      _count: { select: { products: { where: { isPublished: true } }, followers: true } },
     });
     expect(query.skip).toBe(10);
     expect(prisma.shop.count).toHaveBeenCalledWith({ where: query.where });
-    expect(result).toEqual({ items: [{ id: 'shop-1', name: 'Boutique' }], total: 1, page: 2, pageSize: 10 });
+    expect(result).toEqual({ items: [{ id: 'shop-1', name: 'Boutique', bannerUrl: null, bannerUrls: [] }], total: 1, page: 2, pageSize: 10 });
   });
 
   it('only exposes public shop details and filters storefront products by shop', async () => {
@@ -143,6 +148,7 @@ describe('security regressions', () => {
       id: 'shop-1',
       ...publicShopWhere(),
     });
+
     expect(shopQuery.select).not.toHaveProperty('payoutPhone');
     await service.publicProducts({ shopId: 'shop-1', page: 1, pageSize: 20 });
     expect(prisma.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -1306,6 +1312,41 @@ describe('security regressions', () => {
     }
   });
 
+  it('filters public products by search, stock and price without exposing private shops', async () => {
+    const prisma = {
+      product: {
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+    };
+    const service = new CatalogService(prisma as unknown as PrismaService);
+    await service.publicProducts({
+      q: 'wax',
+      shopId: 'shop-1',
+      minPrice: 5000,
+      maxPrice: 15000,
+      inStockOnly: true,
+      page: 1,
+      pageSize: 20,
+    });
+    const query = prisma.product.findMany.mock.calls[0][0];
+    expect(query.where).toEqual(expect.objectContaining({
+      isPublished: true,
+      shopId: 'shop-1',
+      shop: publicShopWhere(),
+      variants: {
+        some: {
+          stockQty: { gt: 0 },
+          price: { gte: 5000, lte: 15000 },
+        },
+      },
+    }));
+    expect(query.where.OR).toEqual(expect.arrayContaining([
+      { name: { contains: 'wax', mode: 'insensitive' } },
+      { shop: { is: { name: { contains: 'wax', mode: 'insensitive' } } } },
+    ]));
+  });
+
   it('lets authorized merchants configure tiers without changing them on stock-only edits', async () => {
     const variant = {
       id: 'variant-1', sku: null, size: null, color: null, price: new Prisma.Decimal(2000),
@@ -1665,7 +1706,9 @@ describe('security regressions', () => {
     ),
   ).rejects.toBeInstanceOf(ConflictException);
 
-  expect(tx.order.updateMany).toHaveBeenCalled();
+  expect(tx.order.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: 'order-1', status: OrderStatus.PENDING, paidAt: null },
+  }));
   expect(tx.orderItem.findMany).not.toHaveBeenCalled();
   expect(tx.productVariant.update).not.toHaveBeenCalled();
 });
@@ -1722,6 +1765,39 @@ describe('security regressions', () => {
       }),
     }));
     expect(tx.order.findUnique).toHaveBeenCalled();
+  });
+
+
+  it('rejects a stale concurrent driver assignment without writing an audit event', async () => {
+    const tx = {
+      order: {
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findUnique: jest.fn(),
+      },
+      orderAudit: { create: jest.fn() },
+    };
+    const prisma = {
+      order: { findUnique: jest.fn().mockResolvedValue({
+        id: 'order-1', shopId: 'shop-1', status: OrderStatus.CONFIRMED,
+        driverId: null, paymentMethod: 'MOBILE_MONEY',
+      }) },
+      user: { findUnique: jest.fn().mockResolvedValue({
+        id: 'driver-1', role: Role.DRIVER, status: UserStatus.ACTIVE, driverAvailable: true,
+      }) },
+      $transaction: jest.fn((callback) => callback(tx)),
+    };
+    const service = new OrdersService(prisma as unknown as PrismaService);
+
+    await expect(service.assignDriver({
+      id: 'admin-1', phone: '+22360000000', role: Role.ADMIN,
+      permissions: ['orders.assign_driver'],
+    }, 'order-1', 'driver-1')).rejects.toBeInstanceOf(ConflictException);
+
+    expect(tx.order.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'order-1', status: OrderStatus.CONFIRMED, driverId: null },
+    }));
+    expect(tx.orderAudit.create).not.toHaveBeenCalled();
+    expect(tx.order.findUnique).not.toHaveBeenCalled();
   });
 
 });

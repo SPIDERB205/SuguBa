@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, Role, UserStatus } from '@prisma/client';
@@ -16,6 +17,14 @@ import {
 import { resolvePermissions } from '../lib/permissions';
 import { RequestUser } from '../common/types/request-user.type';
 
+const delegablePermissions = new Set([
+  'shops.view_shop', 'shops.add_shop', 'shops.change_shop', 'shops.verify_shop',
+  'products.view_product', 'products.add_product', 'products.change_product', 'products.delete_product',
+  'orders.view_order', 'orders.add_order', 'orders.change_order_status', 'orders.cancel_order', 'orders.assign_driver',
+  'claims.view_claim', 'claims.manage_claim',
+  'messages.view_message', 'messages.reply_message',
+]);
+
 const unavailablePermissions = new Set([
   'subscriptions.view_subscription',
   'subscriptions.manage_subscription',
@@ -23,6 +32,8 @@ const unavailablePermissions = new Set([
 
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async list(query: UserListQueryInput) {
@@ -175,33 +186,45 @@ export class UsersService {
       await this.assertUniqueIdentity(dto.phone, dto.username, dto.email, id);
     }
 
+    const passwordHash = dto.password ? await bcrypt.hash(dto.password, 12) : undefined;
+    const shouldRevokeAdminSessions = Boolean(passwordHash)
+      || (dto.status !== undefined && dto.status !== UserStatus.ACTIVE)
+      || (dto.role !== undefined && dto.role !== user.role);
+
+    const data = {
+      phone: dto.phone,
+      username:
+        dto.username === undefined ? undefined : dto.username || null,
+      email: dto.email === undefined ? undefined : dto.email || null,
+      name: dto.name,
+      role: dto.role,
+      status: dto.status as UserStatus | undefined,
+      photoUrl:
+        dto.photoUrl === undefined ? undefined : dto.photoUrl || null,
+      passwordHash,
+    };
+    const select = {
+      id: true,
+      phone: true,
+      email: true,
+      username: true,
+      name: true,
+      role: true,
+      status: true,
+      updatedAt: true,
+    };
+
     try {
-      return await this.prisma.user.update({
-        where: { id },
-        data: {
-          phone: dto.phone,
-          username:
-            dto.username === undefined ? undefined : dto.username || null,
-          email: dto.email === undefined ? undefined : dto.email || null,
-          name: dto.name,
-          role: dto.role,
-          status: dto.status as UserStatus | undefined,
-          photoUrl:
-            dto.photoUrl === undefined ? undefined : dto.photoUrl || null,
-          passwordHash: dto.password
-            ? await bcrypt.hash(dto.password, 12)
-            : undefined,
-        },
-        select: {
-          id: true,
-          phone: true,
-          email: true,
-          username: true,
-          name: true,
-          role: true,
-          status: true,
-          updatedAt: true,
-        },
+      if (!shouldRevokeAdminSessions) {
+        return await this.prisma.user.update({ where: { id }, data, select });
+      }
+      return await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.user.update({ where: { id }, data, select });
+        await tx.adminSession.updateMany({
+          where: { userId: id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        return updated;
       });
     } catch (error) {
       this.throwIdentityConflict(error);
@@ -218,10 +241,17 @@ export class UsersService {
       throw new ForbiddenException('Seul le superadmin peut désactiver ce compte.');
     }
 
-    return this.prisma.user.update({
-      where: { id },
-      data: { status: UserStatus.DELETED },
-      select: { id: true, status: true },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id },
+        data: { status: UserStatus.DELETED },
+        select: { id: true, status: true },
+      });
+      await tx.adminSession.updateMany({
+        where: { userId: id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      return updated;
     });
   }
 
@@ -239,37 +269,60 @@ export class UsersService {
 
   async setRolePermissions(role: Role, permissions: string[], actor: RequestUser) {
     if (!actor.isSuperAdmin) throw new ForbiddenException('Réservé au superadmin.');
-    if (role === Role.ADMIN) throw new ForbiddenException('Les permissions du rôle ADMIN sont protégées.');
     if (new Set(permissions).size !== permissions.length) throw new BadRequestException('Permissions en double.');
     return this.prisma.$transaction(async (tx) => {
       const catalog = await tx.accessPermission.findMany({ select: { code: true } });
       if (permissions.some((code) => !catalog.some((entry) => entry.code === code))) {
         throw new BadRequestException('Permission inconnue.');
       }
-      if ([...unavailablePermissions].some((code) => permissions.includes(code))) {
-        throw new BadRequestException('La gestion des permissions d’abonnement n’est pas encore disponible.');
-      }
+      const previous = await tx.rolePermission.findMany({
+        where: { roleCode: role },
+        select: { permissionCode: true },
+      });
+      // Subscription permissions are intentionally deferred. Preserve their current
+      // role-level state while allowing all other permissions to be updated.
+      const preservedUnavailable = previous
+        .map((item) => item.permissionCode)
+        .filter((code) => unavailablePermissions.has(code));
+      const nextPermissions = [
+        ...permissions.filter((code) => !unavailablePermissions.has(code)),
+        ...preservedUnavailable,
+      ];
       await tx.rolePermission.deleteMany({ where: { roleCode: role } });
-      if (permissions.length) {
+      if (nextPermissions.length) {
         await tx.rolePermission.createMany({
-          data: permissions.map((permissionCode) => ({ roleCode: role, permissionCode })),
+          data: nextPermissions.map((permissionCode) => ({ roleCode: role, permissionCode })),
         });
       }
-      return { code: role, permissions: [...permissions].sort() };
+      const next = [...nextPermissions].sort();
+      this.logger.log(
+        `Role permissions updated by ${actor.id} for ${role}: ${JSON.stringify({
+          before: previous.map((item) => item.permissionCode).sort(),
+          after: next,
+        })}`,
+      );
+      return { code: role, permissions: next };
     });
   }
 
   async permissionCatalog(actor: RequestUser) {
-    if (!actor.isSuperAdmin) throw new ForbiddenException('Réservé au superadmin.');
+    if (!actor.isSuperAdmin && !actor.permissions?.includes('users.manage_permissions')) {
+      throw new ForbiddenException('Permission manquante pour gérer les permissions.');
+    }
     const permissions = await this.prisma.accessPermission.findMany({ select: { code: true }, orderBy: { code: 'asc' } });
     return permissions.map((permission) => ({
       ...permission,
-      editable: !unavailablePermissions.has(permission.code),
+      editable: actor.isSuperAdmin
+        ? !unavailablePermissions.has(permission.code)
+        : delegablePermissions.has(permission.code),
     }));
   }
 
   async setPermissions(id: string, permissions: string[], actor: RequestUser) {
-    if (!actor.isSuperAdmin) throw new ForbiddenException('Réservé au superadmin.');
+    if (!actor.isSuperAdmin && !actor.permissions?.includes('users.manage_permissions')) {
+      throw new ForbiddenException('Permission manquante pour gérer les permissions.');
+    }
+    if (id === actor.id) throw new ForbiddenException('Vous ne pouvez pas modifier vos propres permissions.');
     const selected = new Set(permissions);
     if (selected.size !== permissions.length) throw new BadRequestException('Permissions en double.');
     return this.prisma.$transaction(async (tx) => {
@@ -277,6 +330,7 @@ export class UsersService {
       const user = await tx.user.findUnique({
         where: { id },
         select: {
+          role: true,
           isSuperAdmin: true,
           accessRole: { select: { permissions: { select: { permissionCode: true } } } },
           permissionOverrides: { select: { permissionCode: true, allowed: true } },
@@ -284,21 +338,44 @@ export class UsersService {
       });
       if (!user) throw new NotFoundException('Utilisateur introuvable.');
       if (user.isSuperAdmin) throw new ForbiddenException('Les permissions du superadmin ne peuvent pas être modifiées.');
-      const catalog = await tx.accessPermission.findMany({ select: { code: true } });
-      if (permissions.some((code) => !catalog.some((entry) => entry.code === code))) {
-        throw new BadRequestException('Permission inconnue.');
+      if (!actor.isSuperAdmin && user.role !== Role.ADMIN) {
+        throw new ForbiddenException('Vous pouvez uniquement gérer les permissions des administrateurs.');
       }
+      const catalog = await tx.accessPermission.findMany({ select: { code: true } });
+      const catalogCodes = new Set(catalog.map((entry) => entry.code));
+      if (permissions.some((code) => !catalogCodes.has(code))) throw new BadRequestException('Permission inconnue.');
+
       const base = new Set(user.accessRole.permissions.map((item) => item.permissionCode));
       const current = new Set(resolvePermissions([...base], user.permissionOverrides, false));
-      if ([...unavailablePermissions].some((code) => selected.has(code) !== current.has(code))) {
-        throw new BadRequestException('La gestion des permissions d’abonnement n’est pas encore disponible.');
+      if (!actor.isSuperAdmin) {
+        for (const code of catalogCodes) {
+          if (!delegablePermissions.has(code) && selected.has(code) !== current.has(code)) {
+            throw new ForbiddenException(`Cette permission est réservée au superadministrateur: ${code}`);
+          }
+        }
       }
+      // Subscription permissions are intentionally deferred. Ignore incoming
+      // changes for these codes and retain each user's effective current state.
+      const effectiveSelected = new Set(
+        [...selected].filter((code) => !unavailablePermissions.has(code)),
+      );
+      for (const code of unavailablePermissions) {
+        if (current.has(code)) effectiveSelected.add(code);
+      }
+      const beforePermissions = [...current].sort();
+      const afterPermissions = [...effectiveSelected].sort();
       const overrides = catalog
-        .filter((entry) => selected.has(entry.code) !== base.has(entry.code))
-        .map((entry) => ({ userId: id, permissionCode: entry.code, allowed: selected.has(entry.code) }));
+        .filter((entry) => effectiveSelected.has(entry.code) !== base.has(entry.code))
+        .map((entry) => ({ userId: id, permissionCode: entry.code, allowed: effectiveSelected.has(entry.code) }));
       await tx.userPermission.deleteMany({ where: { userId: id } });
       if (overrides.length) await tx.userPermission.createMany({ data: overrides });
-      return { permissions: [...selected] };
+      await tx.adminPermissionAudit.create({ data: {
+        actorId: actor.id,
+        targetUserId: id,
+        beforePermissions,
+        afterPermissions,
+      } });
+      return { permissions: afterPermissions };
     });
   }
 
@@ -319,13 +396,14 @@ export class UsersService {
   async adminAuditLogs(actor: RequestUser) {
     if (!actor.isSuperAdmin) throw new ForbiddenException('Réservé au superadmin.');
     const take = 100;
-    const [orders, claims, expenses, periods, paymentInstructions, payouts] = await Promise.all([
+    const [orders, claims, expenses, periods, paymentInstructions, payouts, permissionChanges] = await Promise.all([
       this.prisma.orderAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, action:true, reason:true, fromStatus:true, toStatus:true, createdAt:true, actor:{select:{id:true,name:true,role:true}}, order:{select:{id:true}} } }),
       this.prisma.claimAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, action:true, note:true, fromStatus:true, toStatus:true, createdAt:true, actor:{select:{id:true,name:true,role:true}}, claim:{select:{id:true,subject:true}} } }),
       this.prisma.expenseAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, action:true, note:true, fromStatus:true, toStatus:true, createdAt:true, actor:{select:{id:true,name:true,role:true}}, expense:{select:{id:true,title:true}} } }),
       this.prisma.financePeriodAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, action:true, details:true, createdAt:true, actor:{select:{id:true,name:true,role:true}}, period:{select:{id:true,periodKey:true}} } }),
       this.prisma.paymentInstructionAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, reason:true, createdAt:true, actor:{select:{id:true,name:true,role:true}} } }),
       this.prisma.merchantPayoutAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, action:true, reason:true, details:true, createdAt:true, actor:{select:{id:true,name:true,role:true}}, payout:{select:{id:true,status:true}} } }),
+      this.prisma.adminPermissionAudit.findMany({ take, orderBy: { createdAt: 'desc' }, select: { id:true, beforePermissions:true, afterPermissions:true, createdAt:true, actor:{select:{id:true,name:true,role:true}}, targetUser:{select:{id:true,name:true,role:true}} } }),
     ]);
     const items = [
       ...orders.map((event) => ({ id: `order:${event.id}`, source:'ORDER', action:event.action, occurredAt:event.createdAt, actor:event.actor, reference:event.order.id, details:{ reason:event.reason, fromStatus:event.fromStatus, toStatus:event.toStatus } })),
@@ -334,6 +412,7 @@ export class UsersService {
       ...periods.map((event) => ({ id: `finance-period:${event.id}`, source:'FINANCE_PERIOD', action:event.action, occurredAt:event.createdAt, actor:event.actor, reference:event.period.periodKey, details:event.details })),
       ...paymentInstructions.map((event) => ({ id: `payment-instructions:${event.id}`, source:'PAYMENT_SETTINGS', action:'PAYMENT_INSTRUCTIONS_UPDATED', occurredAt:event.createdAt, actor:event.actor, reference:event.id, details:{ reason:event.reason } })),
       ...payouts.map((event) => ({ id: `payout:${event.id}`, source:'PAYOUT', action:event.action, occurredAt:event.createdAt, actor:event.actor, reference:event.payout.id, details:{ reason:event.reason, status:event.payout.status, metadata:event.details } })),
+      ...permissionChanges.map((event) => ({ id: `admin-permissions:${event.id}`, source:'ADMIN_PERMISSIONS', action:'ADMIN_PERMISSIONS_UPDATED', occurredAt:event.createdAt, actor:event.actor, reference:event.targetUser.id, details:{ targetName:event.targetUser.name, targetRole:event.targetUser.role, beforePermissions:event.beforePermissions, afterPermissions:event.afterPermissions } })),
     ].sort((a,b)=>b.occurredAt.getTime()-a.occurredAt.getTime()).slice(0,200);
     return { items, total: items.length };
   }
@@ -376,7 +455,7 @@ export class UsersService {
         ...payment,
         amount: payment.amount.toString(),
         mobileMoneyFee: payment.mobileMoneyFee.toString(),
-        order: { ...payment.order, totalAmount: payment.order.totalAmount.toString() },
+        order: payment.order ? { ...payment.order, totalAmount: payment.order.totalAmount.toString() } : null,
         refunds: payment.refunds.map((refund) => ({ ...refund, amount: refund.amount.toString() })),
       })),
       total: payments.length,

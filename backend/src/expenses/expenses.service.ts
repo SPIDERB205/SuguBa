@@ -86,6 +86,15 @@ export class ExpensesService {
       if (changed.count !== 1) throw new BadRequestException('La dépense a déjà changé de statut.');
       await tx.expenseAudit.create({ data: { expenseId: id, actorId: actor.id, action: 'SUBMITTED', fromStatus: current.status, toStatus: ExpenseStatus.PENDING_APPROVAL } });
     });
+    await this.prisma.notification.create({
+      data: {
+        userId: current.createdById,
+        type: 'EXPENSE_SUBMITTED',
+        title: 'Dépense soumise',
+        message: `La dépense « ${current.title} » a été soumise pour approbation.`,
+        link: '/expenses',
+      },
+    });
     return this.findOne(id);
   }
   async approve(id: string, comment: string | undefined, actor: RequestUser) {
@@ -97,6 +106,15 @@ export class ExpensesService {
       if (changed.count !== 1) throw new BadRequestException('La dépense a déjà été traitée.');
       await tx.expenseApproval.create({ data: { expenseId: id, actorId: actor.id, decision: 'APPROVED', comment: comment?.trim() || null } });
       await tx.expenseAudit.create({ data: { expenseId: id, actorId: actor.id, action: 'APPROVED', fromStatus: current.status, toStatus: ExpenseStatus.APPROVED, note: comment?.trim() || null } });
+    });
+    await this.prisma.notification.create({
+      data: {
+        userId: current.createdById,
+        type: 'EXPENSE_APPROVED',
+        title: 'Dépense approuvée',
+        message: `La dépense « ${current.title} » a été approuvée.`,
+        link: '/expenses',
+      },
     });
     return this.findOne(id);
   }
@@ -110,6 +128,15 @@ export class ExpensesService {
       if (changed.count !== 1) throw new BadRequestException('La dépense a déjà été traitée.');
       await tx.expenseApproval.create({ data: { expenseId: id, actorId: actor.id, decision: 'REJECTED', comment: reason.trim() } });
       await tx.expenseAudit.create({ data: { expenseId: id, actorId: actor.id, action: 'REJECTED', fromStatus: current.status, toStatus: ExpenseStatus.REJECTED, note: reason.trim() } });
+    });
+    await this.prisma.notification.create({
+      data: {
+        userId: current.createdById,
+        type: 'EXPENSE_REJECTED',
+        title: 'Dépense rejetée',
+        message: `La dépense « ${current.title} » a été rejetée : ${reason.trim()}.`,
+        link: '/expenses',
+      },
     });
     return this.findOne(id);
   }
@@ -130,6 +157,15 @@ export class ExpensesService {
         { journalId, expenseId: id, type: LedgerEntryType.EXPENSE_PAYMENT, account: counterAccount, direction: LedgerDirection.CREDIT, amount: current.amount, currency: current.currency, idempotencyKey: `expense:${id}:payment:credit`, metadata: { title: current.title, paymentMethod: method, paymentReference: paymentReference.trim() } },
       ] });
       await tx.expenseAudit.create({ data: { expenseId: id, actorId: actor.id, action: 'MARKED_PAID', fromStatus: current.status, toStatus: ExpenseStatus.PAID, note: paymentReference.trim(), details: { method, journalId } } });
+    });
+    await this.prisma.notification.create({
+      data: {
+        userId: current.createdById,
+        type: 'EXPENSE_PAID',
+        title: 'Dépense payée',
+        message: `La dépense « ${current.title} » a été marquée comme payée.`,
+        link: '/expenses',
+      },
     });
     return this.findOne(id);
   }

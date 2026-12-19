@@ -1,5 +1,9 @@
 ﻿import {
   IsBoolean,
+  IsArray,
+  ArrayMaxSize,
+  IsUrl,
+  IsObject,
   IsEmail,
   IsEnum,
   IsLatitude,
@@ -46,6 +50,16 @@ export class CreateShopDto {
   @IsOptional()
   @IsString()
   bannerUrl?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true, require_tld: false }, { each: true })
+  bannerUrls?: string[];
+
+  @IsOptional()
+  @IsObject()
+  weeklyHours?: Record<string, unknown>;
 
   @IsOptional()
   @IsEnum(SellerType)
@@ -111,6 +125,10 @@ export class CreateShopDto {
   @IsString()
   @MaxLength(500)
   returnPolicy?: string;
+
+  @IsOptional()
+  @IsNumber()
+  deliveryFee?: number;
 
   @IsOptional()
   @IsString()

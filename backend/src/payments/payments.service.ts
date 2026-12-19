@@ -8,6 +8,8 @@ import {
 } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { notifyShopMembers } from '../notifications/notifications.service';
+import { PERMISSIONS } from '../lib/permissions';
 import { calculateCommission } from '../commissions/commission-calculator.service';
 import { PAYMENT_ADAPTERS, PaymentProviderAdapter } from './payment-provider.port';
 
@@ -62,6 +64,91 @@ export class PaymentsService {
     });
   }
 
+  async initiateOrderGroup(
+    orderGroupId: string,
+    customerId: string,
+    provider: PaymentProvider,
+    phone: string,
+    idempotencyKey: string,
+  ) {
+    const adapter = this.adapters.get(provider);
+    if (!adapter) throw new ServiceUnavailableException(`Le connecteur ${provider} n'est pas configuré.`);
+    const normalizedPhone = phone.replace(/[\s()+-]/g, '');
+    if (!/^\d{8,15}$/.test(normalizedPhone)) throw new BadRequestException('Numéro Mobile Money invalide.');
+    if (!/^[A-Za-z0-9._:-]{12,120}$/.test(idempotencyKey)) throw new BadRequestException('Clé idempotente invalide.');
+
+    const group = await this.prisma.orderGroup.findUnique({
+      where: { id: orderGroupId },
+      include: { orders: { orderBy: { id: 'asc' } } },
+    });
+    if (!group) throw new NotFoundException('Commande groupée introuvable.');
+    if (group.customerId !== customerId) throw new NotFoundException('Commande groupée introuvable.');
+    if (group.paymentMethod !== 'MOBILE_MONEY' || group.status !== 'PENDING') {
+      throw new ConflictException('Cette commande groupée ne peut plus être payée.');
+    }
+    if (!group.orders.length || group.orders.some(order => order.status !== OrderStatus.PENDING || order.paymentMethod !== 'MOBILE_MONEY')) {
+      throw new ConflictException('Toutes les commandes boutique doivent être en attente de paiement Mobile Money.');
+    }
+
+    const allocationTotal = group.orders.reduce((sum, order) => sum.add(order.totalAmount), new Prisma.Decimal(0));
+    if (allocationTotal.lte(0) || !allocationTotal.equals(group.totalAmount)) {
+      throw new ConflictException('Le total des commandes boutiques ne correspond pas au total du checkout.');
+    }
+    const amount = Number(group.totalAmount.toFixed(0));
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new BadRequestException('Montant du paiement invalide.');
+
+    const transaction = await this.prisma.$transaction(async tx => {
+      const existing = await tx.paymentTransaction.findUnique({ where: { idempotencyKey } });
+      if (existing) {
+        if (existing.orderGroupId !== group.id || existing.orderId !== null ||
+            existing.provider !== provider || existing.phone !== normalizedPhone ||
+            !existing.amount.equals(new Prisma.Decimal(amount))) {
+          throw new ConflictException('Clé idempotente déjà utilisée pour une autre demande de paiement.');
+        }
+        return tx.paymentTransaction.findUniqueOrThrow({
+          where: { id: existing.id }, include: { allocations: true },
+        });
+      }
+      const otherActive = await tx.paymentTransaction.findFirst({
+        where: {
+          orderGroupId: group.id,
+          status: { in: [PaymentTransactionStatus.PENDING, PaymentTransactionStatus.PROCESSING, PaymentTransactionStatus.PAID] },
+        },
+      });
+      if (otherActive) throw new ConflictException('Un paiement existe déjà pour cette commande groupée.');
+      const created = await tx.paymentTransaction.create({
+        data: {
+          orderGroupId: group.id, provider, amount: new Prisma.Decimal(amount),
+          phone: normalizedPhone, idempotencyKey, currency: 'XOF',
+          allocations: {
+            create: group.orders.map(order => ({
+              orderId: order.id, amount: new Prisma.Decimal(order.totalAmount), currency: 'XOF',
+            })),
+          },
+        },
+      });
+      return tx.paymentTransaction.findUniqueOrThrow({
+        where: { id: created.id }, include: { allocations: true },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    if (transaction.status === PaymentTransactionStatus.PAID || transaction.checkoutUrl) return transaction;
+    const checkout = await adapter.initiate({
+      transactionId: transaction.id, orderGroupId: group.id, amount,
+      currency: 'XOF', phone: normalizedPhone,
+      callbackUrl: process.env.PAYMENT_WEBHOOK_BASE_URL ?? '',
+    });
+    return this.prisma.paymentTransaction.update({
+      where: { id: transaction.id },
+      data: {
+        status: PaymentTransactionStatus.PROCESSING,
+        providerReference: checkout.providerReference,
+        checkoutUrl: checkout.checkoutUrl,
+      },
+      include: { allocations: true },
+    });
+  }
+
   /** Call only after the provider-specific adapter has authenticated the raw webhook. */
   async settleVerifiedEvent(provider: PaymentProvider, event: {
     deduplicationKey: string; externalTransactionId: string; providerReference?: string;
@@ -106,10 +193,10 @@ export class PaymentsService {
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const settlement = await this.prisma.$transaction(async (tx) => {
       const payment = await tx.paymentTransaction.findUnique({
         where: { id: event.transactionId },
-        include: { order: true },
+        include: { order: true, orderGroup: true, allocations: { include: { order: true }, orderBy: { orderId: 'asc' } } },
       });
       if (!payment || payment.provider !== provider) throw new NotFoundException('Transaction de paiement introuvable.');
       if (Number(payment.amount.toFixed(0)) !== event.amount || event.currency !== 'XOF') {
@@ -142,13 +229,120 @@ export class PaymentsService {
       }
 
       const order = payment.order;
+      if (!order) {
+        const group = payment.orderGroup;
+        const allocations = payment.allocations;
+        if (!group || payment.orderGroupId !== group.id || payment.orderId !== null) {
+          throw new BadRequestException('La transaction ne référence ni commande individuelle ni checkout valide.');
+        }
+        if (group.status !== 'PENDING' || !allocations.length) {
+          throw new ConflictException('Le checkout groupé n’est plus payable ou ne possède aucune allocation.');
+        }
+        const allocatedTotal = allocations.reduce((sum, allocation) => sum.add(allocation.amount), new Prisma.Decimal(0));
+        if (!allocatedTotal.equals(payment.amount) || !allocatedTotal.equals(group.totalAmount) ||
+            allocations.some(allocation => allocation.order.orderGroupId !== group.id ||
+              allocation.order.status !== OrderStatus.PENDING ||
+              !allocation.amount.equals(allocation.order.totalAmount) ||
+              allocation.currency !== 'XOF' || allocation.order.paymentMethod !== 'MOBILE_MONEY')) {
+          throw new ConflictException('Les allocations ne correspondent pas exactement aux commandes du checkout.');
+        }
+        if (allocations.length !== await tx.order.count({ where: { orderGroupId: group.id } })) {
+          throw new ConflictException('Une ou plusieurs commandes du checkout ne sont pas allouées.');
+        }
+
+        // Allocate the provider fee proportionally, using largest remainders so
+        // the sum of per-order fees always equals the exact provider fee.
+        const feeParts = allocations.map(allocation => {
+          const exact = event.mobileMoneyFee * Number(allocation.amount) / event.amount;
+          const base = Math.floor(exact);
+          return { orderId: allocation.orderId, amount: base, remainder: exact - base };
+        });
+        let feeRemainder = event.mobileMoneyFee - feeParts.reduce((sum, part) => sum + part.amount, 0);
+        feeParts.sort((a, b) => b.remainder - a.remainder || a.orderId.localeCompare(b.orderId));
+        for (let index = 0; index < feeRemainder; index += 1) feeParts[index].amount += 1;
+        const feeByOrder = new Map(feeParts.map(part => [part.orderId, part.amount]));
+
+        const commissionSetting = await tx.platformCommissionSetting.findUnique({ where: { id: 'global' } });
+        const commissionRateBps = commissionSetting?.rateBps ?? 1500;
+        const journalId = randomUUID();
+        const commissions: Array<{ orderId: string; commission: ReturnType<typeof calculateCommission> }> = [];
+        for (const allocation of allocations) {
+          const child = allocation.order;
+          const childFee = feeByOrder.get(child.id) ?? 0;
+          const calc = calculateCommission({
+            subtotalProducts: Number(child.subtotalProducts.toFixed(0)),
+            discountAmount: Number(child.discountAmount.toFixed(0)),
+            deliveryFee: Number(child.deliveryFee.toFixed(0)),
+            mobileMoneyFee: childFee,
+            commissionRateBps,
+          });
+          if (calc.totalPayment !== Number(allocation.amount.toFixed(0))) {
+            throw new ConflictException(`Le montant alloué à la commande ${child.id} ne correspond pas à son total.`);
+          }
+
+          const wallet = await tx.merchantWallet.upsert({
+            where: { shopId: child.shopId }, create: { shopId: child.shopId }, update: {},
+          });
+          await tx.orderCommission.create({
+            data: {
+              orderId: child.id, shopId: child.shopId, commissionRateBps,
+              subtotalProducts: child.subtotalProducts, discountAmount: child.discountAmount,
+              commissionBase: new Prisma.Decimal(calc.commissionBase), deliveryFee: child.deliveryFee,
+              grossPlatformCommission: new Prisma.Decimal(calc.grossPlatformCommission),
+              grossMerchantProducts: new Prisma.Decimal(calc.grossMerchantProducts),
+              mobileMoneyFee: new Prisma.Decimal(childFee),
+              platformFeeShare: new Prisma.Decimal(calc.platformFeeShare),
+              merchantFeeShare: new Prisma.Decimal(calc.merchantFeeShare),
+              netPlatformAmount: new Prisma.Decimal(calc.netPlatformAmount),
+              netMerchantAmount: new Prisma.Decimal(calc.netMerchantAmount),
+              heldAt: new Date(),
+            },
+          });
+          await tx.merchantWallet.update({
+            where: { id: wallet.id },
+            data: { pendingBalance: { increment: new Prisma.Decimal(calc.netMerchantAmount) } },
+          });
+
+          const entries = [
+            { account: LedgerAccount.MOBILE_MONEY_CLEARING, direction: LedgerDirection.DEBIT, amount: Number(allocation.amount) - childFee, suffix: 'clearing' },
+            { account: LedgerAccount.PLATFORM_PENDING, direction: LedgerDirection.CREDIT, amount: calc.netPlatformAmount, suffix: 'platform-pending' },
+            { account: LedgerAccount.MERCHANT_PENDING, direction: LedgerDirection.CREDIT, amount: calc.netMerchantAmount, suffix: 'merchant-pending' },
+          ];
+          for (const entry of entries) {
+            if (!entry.amount) continue;
+            await tx.ledgerEntry.create({
+              data: {
+                journalId, shopId: child.shopId, walletId: wallet.id, orderId: child.id,
+                paymentTransactionId: payment.id, type: LedgerEntryType.PAYMENT_SETTLEMENT,
+                account: entry.account, direction: entry.direction,
+                amount: new Prisma.Decimal(entry.amount),
+                idempotencyKey: `payment:${payment.id}:order:${child.id}:${entry.suffix}`,
+              },
+            });
+          }
+          await tx.order.update({
+            where: { id: child.id },
+            data: { paidAt: new Date(), paymentReference: event.externalTransactionId, status: OrderStatus.CONFIRMED },
+          });
+          commissions.push({ orderId: child.id, commission: calc });
+        }
+        await tx.orderGroup.update({ where: { id: group.id }, data: { status: 'COMPLETED' } });
+        await tx.paymentWebhookEvent.update({
+          where: { provider_deduplicationKey: { provider, deduplicationKey: event.deduplicationKey } },
+          data: { status: 'PROCESSED', processedAt: new Date() },
+        });
+        return { accepted: true, paid: true, orderGroupId: group.id, commissions };
+      }
       if (order.status !== OrderStatus.PENDING) throw new ConflictException('La commande n’est plus en attente de paiement.');
 
+      const commissionSetting = await tx.platformCommissionSetting.findUnique({ where: { id: 'global' } });
+      const commissionRateBps = commissionSetting?.rateBps ?? 1500;
       const calc = calculateCommission({
         subtotalProducts: Number(order.subtotalProducts.toFixed(0)),
         discountAmount: Number(order.discountAmount.toFixed(0)),
         deliveryFee: Number(order.deliveryFee.toFixed(0)),
         mobileMoneyFee: event.mobileMoneyFee,
+        commissionRateBps,
       });
       if (calc.totalPayment !== event.amount) throw new BadRequestException('Le total payé ne correspond pas au total de la commande.');
 
@@ -161,6 +355,7 @@ export class PaymentsService {
       await tx.orderCommission.create({
         data: {
           orderId: order.id, shopId: order.shopId,
+          commissionRateBps,
           subtotalProducts: order.subtotalProducts,
           discountAmount: order.discountAmount,
           commissionBase: new Prisma.Decimal(calc.commissionBase),
@@ -187,7 +382,6 @@ export class PaymentsService {
       const platformNet = calc.netPlatformAmount;
       const entries = [
         { account: LedgerAccount.MOBILE_MONEY_CLEARING, direction: LedgerDirection.DEBIT, amount: event.amount - fee, suffix: 'clearing' },
-        ...(fee ? [{ account: LedgerAccount.PAYMENT_FEES, direction: LedgerDirection.DEBIT, amount: fee, suffix: 'fees' }] : []),
         { account: LedgerAccount.PLATFORM_PENDING, direction: LedgerDirection.CREDIT, amount: platformNet, suffix: 'platform-pending' },
         { account: LedgerAccount.MERCHANT_PENDING, direction: LedgerDirection.CREDIT, amount: merchantNet, suffix: 'merchant-pending' },
       ];
@@ -214,6 +408,29 @@ export class PaymentsService {
       });
       return { accepted: true, paid: true, commission: calc };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    if (settlement.paid) {
+      const paymentRecord = await this.prisma.paymentTransaction.findUnique({
+        where: { id: event.transactionId }, select: { orderId: true, orderGroupId: true },
+      });
+      if (paymentRecord?.orderId) {
+        const paidOrder = await this.prisma.order.findUnique({
+          where: { id: paymentRecord.orderId }, select: { id: true, shopId: true },
+        });
+        if (paidOrder) await notifyShopMembers(this.prisma, paidOrder.shopId, PERMISSIONS.wallets.view_transactions, {
+          type: 'PAYMENT_CONFIRMED', title: 'Paiement confirmé',
+          message: `Le paiement de la commande ${paidOrder.id.slice(0, 8)} a été confirmé.`, link: '/orders',
+        });
+      } else if (paymentRecord?.orderGroupId) {
+        const children = await this.prisma.order.findMany({
+          where: { orderGroupId: paymentRecord.orderGroupId }, select: { id: true, shopId: true },
+        });
+        for (const child of children) await notifyShopMembers(this.prisma, child.shopId, PERMISSIONS.wallets.view_transactions, {
+          type: 'PAYMENT_CONFIRMED', title: 'Paiement confirmé',
+          message: `Le paiement de la commande ${child.id.slice(0, 8)} a été confirmé.`, link: '/orders',
+        });
+      }
+    }
+    return settlement;
   }
 
   async listAdminTransactions(input: {

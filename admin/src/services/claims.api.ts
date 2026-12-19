@@ -5,7 +5,7 @@ import type {
 
 export type ClaimQuery = {
   page?: number; limit?: number; q?: string; status?: ClaimStatus;
-  priority?: ClaimPriority; category?: ClaimCategory; customerId?: string;
+  priority?: ClaimPriority; category?: ClaimCategory; customerId?: string; assignedToId?: string;
 };
 
 export const claimsApi = {
@@ -19,6 +19,7 @@ export const claimsApi = {
     if (params.priority) query.set('priority', params.priority);
     if (params.category) query.set('category', params.category);
     if (params.customerId) query.set('customerId', params.customerId);
+    if (params.assignedToId) query.set('assignedToId', params.assignedToId);
     return apiRequest<ClaimListResponse>(`/claims?${query.toString()}`);
   },
 

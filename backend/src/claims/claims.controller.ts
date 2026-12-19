@@ -28,6 +28,7 @@ const listSchema = z.object({
   category: z.nativeEnum(ClaimCategory).optional(),
   q: z.string().trim().max(120).optional(),
   customerId: z.string().uuid().optional(),
+  assignedToId: z.union([z.string().uuid(), z.literal('UNASSIGNED')]).optional(),
 });
 const assignSchema = z.object({ assignedToId: z.string().uuid().nullable() });
 const statusSchema = z.object({

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsInt, Equals, IsNumber, Min, IsArray, ValidateNested } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsInt, IsNumber, Min, IsArray, ValidateNested, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 import { OrderStatus, PaymentMethod } from '@prisma/client';
 
@@ -23,7 +23,7 @@ export class CreateOrderDto {
   @IsString()
   shopId!: string;
 
-  @Equals(PaymentMethod.MOBILE_MONEY)
+  @IsEnum(PaymentMethod)
   paymentMethod!: PaymentMethod;
 
   @IsOptional() @IsString()
@@ -32,9 +32,32 @@ export class CreateOrderDto {
   @IsOptional() @IsString()
   notes?: string;
 
+  @IsOptional() @IsString()
+  promoCode?: string;
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateOrderItemDto)
+  items!: CreateOrderItemDto[];
+}
+
+export class CreateCheckoutDto {
+  @IsOptional() @IsString()
+  customerId?: string;
+
+  @IsString() @MaxLength(128)
+  idempotencyKey!: string;
+
+  @IsEnum(PaymentMethod)
+  paymentMethod!: PaymentMethod;
+
+  @IsOptional() @IsString()
+  notes?: string;
+
+  @IsOptional() @IsString()
+  promoCode?: string;
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => CreateOrderItemDto)
   items!: CreateOrderItemDto[];
 }
 

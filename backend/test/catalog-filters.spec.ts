@@ -43,7 +43,7 @@ function createCatalogService(options?: {
 }
 
 describe('public catalog filters and sorting', () => {
-  it('filters exact region and neighborhood values together', async () => {
+  it('filters region and neighborhood together without case sensitivity', async () => {
     const query = catalogQuerySchema.parse({
       region: 'Bamako',
       neighborhood: 'Hamdallaye',
@@ -59,8 +59,8 @@ describe('public catalog filters and sorting', () => {
     expect(prisma.product.findMany.mock.calls[0][0].where.shop).toEqual({
       isPublished: true,
       isVerified: true,
-      region: 'Bamako',
-      neighborhood: 'Hamdallaye',
+      region: { equals: 'Bamako', mode: 'insensitive' },
+      neighborhood: { equals: 'Hamdallaye', mode: 'insensitive' },
     });
   });
 
@@ -148,7 +148,7 @@ describe('public catalog filters and sorting', () => {
     expect(catalogQuerySchema.safeParse({ sort: 'random' }).success).toBe(false);
   });
 
-  it('defaults to stable newest-first pagination for existing calls', async () => {
+  it('defaults to recommended with stable newest-first pagination for existing calls', async () => {
     const newest = product('newest');
     const older = product('older');
     const { service, prisma } = createCatalogService({
@@ -166,7 +166,7 @@ describe('public catalog filters and sorting', () => {
       skip: 0,
       take: 2,
     });
-    expect(query.sort).toBe('newest');
+    expect(query.sort).toBe('recommended');
   });
 
   it('sorts by the minimum available variant price ascending and restores database order', async () => {
@@ -231,6 +231,8 @@ describe('public catalog filters and sorting', () => {
       expect(prisma.product.findMany.mock.calls[0][0].where.OR).toEqual([
         { name: { contains: q, mode: 'insensitive' } },
         { description: { contains: q, mode: 'insensitive' } },
+        { shop: { is: { name: { contains: q, mode: 'insensitive' } } } },
+        { category: { is: { name: { contains: q, mode: 'insensitive' } } } },
       ]);
     },
   );

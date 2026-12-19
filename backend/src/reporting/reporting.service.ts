@@ -76,6 +76,36 @@ export class ReportingService {
     };
   }
 
+  async getCommissionRate() {
+    const setting = await this.prisma.platformCommissionSetting.upsert({
+      where: { id: 'global' }, create: { id: 'global', rateBps: 1500 }, update: {},
+    });
+    const history = await this.prisma.platformCommissionRateAudit.findMany({
+      orderBy: { createdAt: 'desc' }, take: 20,
+    });
+    return { rateBps: setting.rateBps, updatedAt: setting.updatedAt, history };
+  }
+
+  async updateCommissionRate(rateBps: number, changedById: string, reason?: string) {
+    if (!Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10000) {
+      throw new Error('Le taux doit être un nombre entier compris entre 0 et 10000 points de base.');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const current = await tx.platformCommissionSetting.upsert({
+        where: { id: 'global' }, create: { id: 'global', rateBps: 1500 }, update: {},
+      });
+      if (current.rateBps !== rateBps) {
+        await tx.platformCommissionRateAudit.create({
+          data: { previousRateBps: current.rateBps, newRateBps: rateBps, changedById, reason: reason?.trim() || null },
+        });
+        await tx.platformCommissionSetting.update({
+          where: { id: 'global' }, data: { rateBps, updatedById: changedById },
+        });
+      }
+    });
+    return this.getCommissionRate();
+  }
+
   async adminFinanceCommissions(page = 1, limit = 20, status?: string) {
     const safePage = Math.max(1, Math.floor(page));
     const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));

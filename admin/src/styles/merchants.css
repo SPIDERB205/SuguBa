@@ -1,8 +1,59 @@
-/* Styles du module Commerçants. */
-.merchants-summary { margin: 0 0 18px; }
-.merchants-summary .stat-card { padding: 14px 16px; }
-.merchant-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; border-bottom:1px solid #e2e8f0; padding-bottom:12px; }
-.merchant-tabs button { background:#f1f5f9; color:#334155; border-radius:9px; padding:9px 13px; font-weight:650; }
-.merchant-tabs button.active { background:#2563EB; color:#fff; }
-.status-pill.inactive { background:#e2e8f0; color:#475569; }
-@media (max-width:640px) { .merchant-tabs { gap:5px; } .merchant-tabs button { padding:8px 10px; font-size:.82rem; } }
+/* Commerçants — couche visuelle premium et états métier lisibles. */
+.merchants-summary { margin: 0 0 20px; }
+.merchants-summary .stat-card {
+  min-width: 0;
+  padding: 17px 18px;
+  gap: 6px;
+  border: 1px solid #e7e8e1;
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: 0 5px 18px rgba(23,33,31,.035);
+}
+.merchants-summary .stat-card span { color: #77817b; font-size: .78rem; font-weight: 600; }
+.merchants-summary .stat-card strong { color: #183c34; font-size: 1.75rem; letter-spacing: -.04em; }
+.merchants-summary .stat-card small { color: #8a938d; font-size: .72rem; line-height: 1.4; }
+.merchant-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; border-bottom:1px solid #e7e8e1; padding-bottom:12px; }
+.merchant-tabs button { background:#f3f4ef; color:#46534c; border:1px solid transparent; border-radius:10px; padding:9px 13px; font-weight:650; }
+.merchant-tabs button.active { background:#183c34; color:#fff; }
+.merchant-tabs button:focus-visible, .merchants-table button:focus-visible { outline:3px solid rgba(196,154,85,.55); outline-offset:2px; }
+.merchants-table-wrap { border:1px solid #e7e8e1; border-radius:14px; background:#fff; }
+.merchants-table { min-width:760px; }
+.merchants-table th { color:#77817b; background:#fafaf7; font-size:.68rem; letter-spacing:.09em; }
+.merchants-table td { color:#34413b; font-size:.82rem; }
+.merchants-table tbody tr:hover { background:#fafbf8; }
+.merchant-state { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; border-radius:999px; padding:5px 9px; font-size:.7rem; font-weight:700; }
+.merchant-state i { width:7px; height:7px; border-radius:50%; background:currentColor; }
+.merchant-state.is-valid,.merchant-state.is-published { background:#e8f3ec; color:#287a58; }
+.merchant-state.is-pending { background:#f8f0e3; color:#a96e24; }
+.merchant-state.is-unpublished { background:#f1f2ee; color:#69736c; }
+.merchant-documents { display:grid; gap:12px; }
+.merchant-documents > h4 { margin:8px 0 0; color:#183c34; }
+.merchant-documents > p { color:#77817b; font-size:.82rem; line-height:1.55; }
+.merchant-documents > ul { display:grid; gap:10px; list-style:none; padding:0; margin:0; }
+.merchant-documents > ul > li { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px; border:1px solid #e7e8e1; border-radius:12px; background:#fff; font-size:.8rem; }
+.merchant-documents > ul > li > strong { color:#17211f; }
+.merchant-documents > ul > li > small { color:#a96e24; }
+.merchant-documents > label { display:grid; gap:7px; color:#46534c; font-size:.8rem; font-weight:650; }
+.merchant-documents input[type="file"], .merchant-documents select { width:100%; min-height:42px; border:1px solid #dfe3dc; border-radius:10px; background:#fff; padding:9px 11px; }
+.merchant-documents > button { justify-self:start; }
+.status-pill.inactive { background:#f1f2ee; color:#69736c; }
+@media (max-width:640px) {
+  .merchant-tabs { gap:5px; }
+  .merchant-tabs button { padding:8px 10px; font-size:.82rem; }
+  .merchants-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+  .merchants-summary .stat-card { padding:13px; }
+  .merchant-documents > ul > li { align-items:flex-start; }
+}
+@media (max-width:380px) { .merchants-summary { grid-template-columns:1fr; } }
+
+.merchant-approval-dialog { width:min(560px,100%); }
+.merchant-approval-dialog .modal-header { align-items:flex-start; }
+.merchant-approval-dialog .modal-header .small-label { margin:0 0 5px; color:#a58a5b; }
+.merchant-approval-choice { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 0; border-bottom:1px solid #e7e8e1; }
+.merchant-approval-choice .checkbox-field { display:flex; align-items:flex-start; gap:10px; margin:0; }
+.merchant-approval-choice .checkbox-field span { display:grid; gap:4px; }
+.merchant-approval-choice .checkbox-field strong { color:#17211f; font-size:.86rem; }
+.merchant-approval-choice .checkbox-field small { color:#77817b; font-size:.75rem; font-weight:400; }
+.merchant-approval-choice .checkbox-field input { margin-top:4px; accent-color:#183c34; }
+.merchant-approval-choice .checkbox-field input:disabled { cursor:not-allowed; }
+.merchant-approval-dialog .helper-text { margin-top:14px; font-size:.78rem; line-height:1.5; }

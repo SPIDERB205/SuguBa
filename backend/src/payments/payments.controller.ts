@@ -13,12 +13,12 @@ class InitiatePaymentDto {
   @IsString() @MinLength(12) idempotencyKey!: string;
 }
 
-@Controller('orders/:orderId/payments')
+@Controller()
 @UseGuards(JwtAuthGuard)
 export class PaymentsController {
   constructor(private readonly payments: PaymentsService, private readonly prisma: PrismaService) {}
 
-  @Post()
+  @Post('orders/:orderId/payments')
   async initiate(
     @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: InitiatePaymentDto,
@@ -30,5 +30,16 @@ export class PaymentsController {
       throw new ForbiddenException('Vous ne pouvez payer que votre propre commande.');
     }
     return this.payments.initiate(orderId, dto.provider, dto.phone, dto.idempotencyKey);
+  }
+
+  @Post('order-groups/:groupId/payments')
+  async initiateOrderGroup(
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @Body() dto: InitiatePaymentDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.payments.initiateOrderGroup(
+      groupId, user.id, dto.provider, dto.phone, dto.idempotencyKey,
+    );
   }
 }

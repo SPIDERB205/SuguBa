@@ -5,6 +5,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { ImageUrlNormalizationInterceptor } from './common/interceptors/image-url-normalization.interceptor';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
@@ -33,6 +34,7 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
   app.useGlobalFilters(new HttpExceptionFilter());
+  app.useGlobalInterceptors(new ImageUrlNormalizationInterceptor());
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

@@ -8,6 +8,8 @@ import { AuthController } from './auth.controller';
 import { getJwtSecret } from './jwt.config';
 import { GoogleIdentityService } from './google-identity.service';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { EmailOtpService } from './email-otp.service';
+import { ResendEmailOtpProvider } from './resend-email-otp.provider';
 
 @Module({
   imports: [
@@ -22,7 +24,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, GoogleIdentityService],
+  providers: [AuthService, JwtStrategy, GoogleIdentityService, EmailOtpService, ResendEmailOtpProvider],
   exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

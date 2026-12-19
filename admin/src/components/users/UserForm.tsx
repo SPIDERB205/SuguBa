@@ -13,7 +13,7 @@ export default function UserForm({ user, canManageRole, canManageStatus, onSubmi
     <label>Nom<input required minLength={2} value={form.name} onChange={e => setForm({...form,name:e.target.value})}/></label>
     <label>Pseudo<input value={form.username} onChange={e => setForm({...form,username:e.target.value})}/></label>
     <label>E-mail<input type="email" value={form.email} onChange={e => setForm({...form,email:e.target.value})}/></label>
-    <label>Téléphone<input value={form.phone} onChange={e => setForm({...form,phone:e.target.value})}/></label>
+    <label>Téléphone<input required={!user || Boolean(user.phone)} minLength={6} value={form.phone} onChange={e => setForm({...form,phone:e.target.value})}/></label>
     <label>Rôle<select disabled={!!user && !canManageRole} value={form.role} onChange={e => setForm({...form,role:e.target.value as Role})}>{(['ADMIN','MERCHANT','CLIENT','DRIVER'] as Role[]).map(v=><option key={v}>{v}</option>)}</select></label>
     <label>Statut<select disabled={!!user && !canManageStatus} value={form.status} onChange={e => setForm({...form,status:e.target.value as UserStatus})}>{(['ACTIVE','PENDING','SUSPENDED','REFUSED','DELETED'] as UserStatus[]).map(v=><option key={v}>{v}</option>)}</select></label>
     <label className="form-wide">{user ? 'Nouveau mot de passe (facultatif)' : 'Mot de passe'}<input type="password" required={!user} minLength={8} value={form.password} onChange={e => setForm({...form,password:e.target.value})}/></label>

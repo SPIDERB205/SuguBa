@@ -65,6 +65,31 @@ class ApiClient {
     }
   }
 
+  Future<List<String>> uploadImages({
+    required String path,
+    required List<String> filePaths,
+  }) async {
+    final formData = FormData();
+    for (final filePath in filePaths) {
+      formData.files.add(MapEntry(
+        'files',
+        await MultipartFile.fromFile(filePath),
+      ));
+    }
+    try {
+      final response = await dio.post<dynamic>(path, data: formData);
+      final data = response.data;
+      if (data is! List) {
+        throw const FormatException('Réponse de téléversement invalide.');
+      }
+      return data
+          .map((item) => Map<String, dynamic>.from(item as Map)['url'] as String)
+          .toList();
+    } on DioException catch (error) {
+      throw ApiException.fromDio(error);
+    }
+  }
+
   Future<String> requestText({
     required String path,
     Map<String, dynamic>? queryParameters,

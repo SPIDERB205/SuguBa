@@ -49,11 +49,12 @@ describe('client features', () => {
     const findFirst = jest.fn().mockResolvedValue(user);
     const service = new AuthService(
       new JwtService({ secret: 'test-secret' }),
-      { user: { findFirst, findUniqueOrThrow: jest.fn().mockResolvedValue(access) }, adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-admin' }) } } as unknown as PrismaService,
+      { user: { findFirst, findUniqueOrThrow: jest.fn().mockResolvedValue(access) }, adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-admin' }) }, adminMfa: { findUnique: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService,
       {} as GoogleIdentityService,
     );
     const input = loginSchema.parse({ email: '  Admin@Example.com ', password: 'password123' });
-    expect((await service.login(input)).user.id).toBe('admin');
+    const loginResult = await service.login(input);
+    expect('user' in loginResult ? loginResult.user.id : null).toBe('admin');
     expect(findFirst.mock.calls[0][0].where.AND).toEqual([
       { email: { equals: 'admin@example.com', mode: 'insensitive' } },
     ]);
@@ -73,7 +74,7 @@ describe('client features', () => {
     const findMany = jest.fn().mockResolvedValue([user]);
     const service = new AuthService(
       new JwtService({ secret: 'test-secret' }),
-      { user: { findMany, findUniqueOrThrow: jest.fn().mockResolvedValue(access) }, adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-admin' }) } } as unknown as PrismaService,
+      { user: { findMany, findUniqueOrThrow: jest.fn().mockResolvedValue(access) }, adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-admin' }) }, adminMfa: { findUnique: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService,
       {} as GoogleIdentityService,
     );
     await service.login(loginSchema.parse({ identifier: ' admin ', password: 'password123' }));
@@ -123,6 +124,7 @@ describe('client features', () => {
         { code: 'products.view_product' }, { code: 'products.add_product' },
       ]) },
       userPermission: { deleteMany: jest.fn(), createMany: jest.fn() },
+      adminPermissionAudit: { create: jest.fn() },
     };
     const prisma = {
       $transaction: jest.fn((callback) => callback(tx)),
@@ -146,7 +148,9 @@ describe('client features', () => {
       permissionOverrides: [],
     });
     tx.accessPermission.findMany.mockResolvedValueOnce([{ code: 'subscriptions.view_subscription' }]);
-    await expect(service.setPermissions('target', [], superAdmin)).rejects.toMatchObject({ status: 400 });
+    await expect(service.setPermissions('target', [], superAdmin)).resolves.toEqual({
+      permissions: ['subscriptions.view_subscription'],
+    });
   });
 
   it('allows shop-specific grants despite global revocation but denies a revoked owner permission', async () => {

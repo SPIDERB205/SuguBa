@@ -67,6 +67,7 @@ export class RefundsService {
       if (!payment || !payment.externalTransactionId || payment.provider !== candidate.provider) {
         throw new ConflictException('Le paiement a changé. Rechargez la commande.');
       }
+      if (!payment.order) throw new BadRequestException('Le remboursement de cette transaction parent doit être traité via les allocations du groupe.');
       const commission = payment.order.commission;
       if (!commission || !([CommissionStatus.HELD, CommissionStatus.EARNED, CommissionStatus.ADJUSTED] as CommissionStatus[]).includes(commission.status)) {
         throw new ConflictException('Les données de commission ne permettent pas un remboursement.');
@@ -223,4 +224,168 @@ export class RefundsService {
       return updated;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
+
+  /**
+   * COD refunds are recorded only after the cash was remitted to SuguBa.
+   * This path never creates or impersonates a Mobile Money transaction.
+   */
+  async refundCod(input: {
+    orderId: string; productAmount: number; deliveryAmount: number;
+    reason: string; reference: string; idempotencyKey: string; requestedById: string;
+  }) {
+    for (const value of [input.productAmount, input.deliveryAmount]) {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new BadRequestException('Les montants doivent être des entiers FCFA positifs ou nuls.');
+      }
+    }
+    const amount = input.productAmount + input.deliveryAmount;
+    const reference = input.reference.trim();
+    const reason = input.reason.trim();
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new BadRequestException('Le montant total du remboursement doit être positif.');
+    }
+    if (reference.length < 4 || reference.length > 120 || reason.length < 5 || reason.length > 500) {
+      throw new BadRequestException('Une référence justificative et un motif (5 caractères minimum) sont obligatoires.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const previous = await tx.codRefund.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+      if (previous) {
+        if (previous.orderId !== input.orderId ||
+            Number(previous.productAmount.toFixed(0)) !== input.productAmount ||
+            Number(previous.deliveryAmount.toFixed(0)) !== input.deliveryAmount ||
+            previous.reference !== reference || previous.reason !== reason) {
+          throw new ConflictException('Clé idempotente déjà utilisée pour un autre remboursement COD.');
+        }
+        return previous;
+      }
+
+      const order = await tx.order.findUnique({
+        where: { id: input.orderId },
+        include: { commission: true, cashCollection: true },
+      });
+      if (!order || order.paymentMethod !== 'CASH_ON_DELIVERY' || !order.paidAt ||
+          order.cashCollection?.status !== 'REMITTED' || !order.commission) {
+        throw new ConflictException('Seule une commande COD intégralement remise et rapprochée peut être remboursée.');
+      }
+      if (order.status !== OrderStatus.DELIVERED && order.status !== OrderStatus.PARTIALLY_REFUNDED) {
+        throw new ConflictException('Le statut de la commande ne permet pas un remboursement COD.');
+      }
+      const commission = order.commission;
+      if (commission.status !== CommissionStatus.EARNED && commission.status !== CommissionStatus.ADJUSTED) {
+        throw new ConflictException('La commission COD doit être comptabilisée avant le remboursement.');
+      }
+
+      const prior = await tx.codRefund.aggregate({
+        where: { orderId: order.id },
+        _sum: { amount: true, productAmount: true, deliveryAmount: true },
+      });
+      const alreadyProduct = Number((prior._sum.productAmount ?? new Prisma.Decimal(0)).toFixed(0));
+      const alreadyDelivery = Number((prior._sum.deliveryAmount ?? new Prisma.Decimal(0)).toFixed(0));
+      const alreadyTotal = Number((prior._sum.amount ?? new Prisma.Decimal(0)).toFixed(0));
+      const commissionBase = Number(commission.commissionBase.toFixed(0));
+      const deliveryFee = Number(commission.deliveryFee.toFixed(0));
+      if (alreadyProduct + input.productAmount > commissionBase ||
+          alreadyDelivery + input.deliveryAmount > deliveryFee ||
+          alreadyTotal + amount > Number(order.totalAmount.toFixed(0))) {
+        throw new ConflictException('Le remboursement dépasse le solde remboursable de cette commande.');
+      }
+
+      const allocation = allocateRefund({
+        productRefund: input.productAmount,
+        deliveryRefund: input.deliveryAmount,
+        commissionBase,
+        grossPlatformCommission: Number(commission.grossPlatformCommission.toFixed(0)),
+        alreadyRefundedProduct: alreadyProduct,
+      });
+      const merchantRefund = allocation.merchantProductRefund + allocation.merchantDeliveryRefund;
+      const platformRefund = allocation.platformProductRefund;
+      if (platformRefund + merchantRefund !== amount) {
+        throw new ConflictException('Allocation du remboursement COD déséquilibrée.');
+      }
+
+      const wallet = await tx.merchantWallet.findUnique({ where: { shopId: commission.shopId } });
+      if (!wallet) throw new ConflictException('Portefeuille commerçant introuvable.');
+      const merchantFromBalance = Prisma.Decimal.min(wallet.availableBalance, new Prisma.Decimal(merchantRefund));
+      const merchantDebt = new Prisma.Decimal(merchantRefund).sub(merchantFromBalance);
+      const refund = await tx.codRefund.create({
+        data: {
+          orderId: order.id, amount: new Prisma.Decimal(amount),
+          productAmount: new Prisma.Decimal(input.productAmount),
+          deliveryAmount: new Prisma.Decimal(input.deliveryAmount),
+          platformProductAmount: new Prisma.Decimal(platformRefund),
+          merchantProductAmount: new Prisma.Decimal(allocation.merchantProductRefund),
+          merchantDeliveryAmount: new Prisma.Decimal(allocation.merchantDeliveryRefund),
+          reference, reason, idempotencyKey: input.idempotencyKey,
+          recordedById: input.requestedById,
+        },
+      });
+
+      await tx.merchantWallet.update({
+        where: { id: wallet.id },
+        data: {
+          availableBalance: { decrement: merchantFromBalance },
+          ...(merchantDebt.greaterThan(0) ? { debtBalance: { increment: merchantDebt } } : {}),
+        },
+      });
+      const journalId = `cod-refund:${refund.id}`;
+      const entries: Array<{ account: LedgerAccount; direction: LedgerDirection; amount: Prisma.Decimal }> = [
+        { account: LedgerAccount.CASH_BANK, direction: LedgerDirection.CREDIT, amount: new Prisma.Decimal(amount) },
+        ...(platformRefund > 0 ? [{ account: LedgerAccount.PLATFORM_EARNED, direction: LedgerDirection.DEBIT, amount: new Prisma.Decimal(platformRefund) }] : []),
+        ...(merchantFromBalance.greaterThan(0) ? [{ account: LedgerAccount.MERCHANT_AVAILABLE, direction: LedgerDirection.DEBIT, amount: merchantFromBalance }] : []),
+        ...(merchantDebt.greaterThan(0) ? [{ account: LedgerAccount.CUSTOMER_REFUND, direction: LedgerDirection.DEBIT, amount: merchantDebt }] : []),
+      ];
+      const debits = entries.filter((entry) => entry.direction === LedgerDirection.DEBIT)
+        .reduce((sum, entry) => sum.add(entry.amount), new Prisma.Decimal(0));
+      if (!debits.equals(new Prisma.Decimal(amount))) {
+        throw new ConflictException('Écriture comptable COD déséquilibrée.');
+      }
+      for (const entry of entries) {
+        if (entry.amount.isZero()) continue;
+        await tx.ledgerEntry.create({
+          data: {
+            journalId, walletId: wallet.id, shopId: commission.shopId,
+            orderId: order.id, codRefundId: refund.id,
+            type: LedgerEntryType.REFUND, account: entry.account,
+            direction: entry.direction, amount: entry.amount,
+            idempotencyKey: `cod-refund:${refund.id}:${entry.account}:${entry.direction}`,
+            metadata: { requestedById: input.requestedById, reference, reason, channel: 'COD_CASH' },
+          },
+        });
+      }
+
+      const refundedProduct = commission.refundedProductAmount.add(refund.productAmount);
+      const refundedDelivery = commission.refundedDeliveryAmount.add(refund.deliveryAmount);
+      const fullyRefunded = refundedProduct.greaterThanOrEqualTo(commissionBase) &&
+        refundedDelivery.greaterThanOrEqualTo(deliveryFee);
+      await tx.orderCommission.update({
+        where: { id: commission.id },
+        data: {
+          refundedProductAmount: refundedProduct,
+          refundedDeliveryAmount: refundedDelivery,
+          ...(fullyRefunded ? { status: CommissionStatus.ADJUSTED } : {}),
+        },
+      });
+      const updated = await tx.order.updateMany({
+        where: { id: order.id, paymentMethod: 'CASH_ON_DELIVERY', paidAt: { not: null },
+          status: { in: [OrderStatus.DELIVERED, OrderStatus.PARTIALLY_REFUNDED] } },
+        data: {
+          status: fullyRefunded ? OrderStatus.REFUNDED : OrderStatus.PARTIALLY_REFUNDED,
+          ...(fullyRefunded ? { refundedAt: new Date() } : {}),
+        },
+      });
+      if (updated.count !== 1) throw new ConflictException('La commande a changé pendant le remboursement.');
+      await tx.orderAudit.create({
+        data: {
+          orderId: order.id, actorId: input.requestedById, action: 'COD_REFUND_CONFIRMED',
+          fromStatus: order.status,
+          toStatus: fullyRefunded ? OrderStatus.REFUNDED : OrderStatus.PARTIALLY_REFUNDED,
+          reason,
+          details: { codRefundId: refund.id, amount, currency: 'XOF', reference },
+        },
+      });
+      return refund;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
 }

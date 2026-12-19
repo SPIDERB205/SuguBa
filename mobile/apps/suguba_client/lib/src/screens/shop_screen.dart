@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -35,6 +37,10 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         data: (shop) => ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (shop.bannerUrls.isNotEmpty || (shop.bannerUrl?.isNotEmpty ?? false))
+              ShopBannerCarousel(
+                images: shop.bannerUrls.isNotEmpty ? shop.bannerUrls : [shop.bannerUrl!],
+              ),
             Text(shop.name, style: Theme.of(context).textTheme.headlineSmall),
             Text('${shop.neighborhood} · ${shop.region}'),
             if (shop.isVerified) const Text('Boutique vérifiée'),
@@ -42,7 +48,34 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
               Text(shop.description!),
             if (shop.shopPhone.isNotEmpty)
               Text('Téléphone : ${shop.shopPhone}'),
-            if (shop.openingHours != null && shop.openingHours!.isNotEmpty)
+            if (shop.weeklyHours != null && shop.weeklyHours!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Horaires d’ouverture', style: Theme.of(context).textTheme.titleMedium),
+              for (final entry in shop.weeklyHours!.entries)
+                Builder(builder: (context) {
+                  final value = Map<String, dynamic>.from(entry.value as Map);
+                  final closed = value['closed'] == true;
+                  final intervals = (value['intervals'] as List? ?? const []);
+                  final times = intervals.map((item) {
+                    final range = Map<String, dynamic>.from(item as Map);
+                    return '${range['open']} – ${range['close']}';
+                  }).join(' / ');
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(const {
+                          'monday': 'Lundi', 'tuesday': 'Mardi', 'wednesday': 'Mercredi',
+                          'thursday': 'Jeudi', 'friday': 'Vendredi', 'saturday': 'Samedi',
+                          'sunday': 'Dimanche',
+                        }[entry.key] ?? entry.key),
+                        Text(closed ? 'Fermé' : times),
+                      ],
+                    ),
+                  );
+                }),
+            ] else if (shop.openingHours != null && shop.openingHours!.isNotEmpty)
               Text('Horaires : ${shop.openingHours}'),
             if (shop.returnPolicy != null && shop.returnPolicy!.isNotEmpty)
               Text('Retours : ${shop.returnPolicy}'),
@@ -111,4 +144,91 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       ),
     );
   }
+}
+
+
+class ShopBannerCarousel extends StatefulWidget {
+  const ShopBannerCarousel({required this.images, super.key});
+  final List<String> images;
+
+  @override
+  State<ShopBannerCarousel> createState() => _ShopBannerCarouselState();
+}
+
+class _ShopBannerCarouselState extends State<ShopBannerCarousel> {
+  final PageController _controller = PageController();
+  Timer? _timer;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _startAutoPlay();
+  }
+
+  @override
+  void didUpdateWidget(covariant ShopBannerCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.images.join('|') != widget.images.join('|')) {
+      _index = 0;
+      if (_controller.hasClients) _controller.jumpToPage(0);
+      _startAutoPlay();
+    }
+  }
+
+  void _startAutoPlay() {
+    _timer?.cancel();
+    if (widget.images.length < 2) return;
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted || !_controller.hasClients) return;
+      final next = (_index + 1) % widget.images.length;
+      _controller.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeInOut,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      SizedBox(
+        height: 190,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.images.length,
+            onPageChanged: (index) => setState(() => _index = index),
+            itemBuilder: (context, index) => Image.network(
+              widget.images[index],
+              width: double.infinity,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const ColoredBox(
+                color: Color(0xFFECECEC),
+                child: Center(child: Icon(Icons.storefront_outlined, size: 48)),
+              ),
+            ),
+          ),
+        ),
+      ),
+      if (widget.images.length > 1)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: List.generate(widget.images.length, (index) => Icon(
+            Icons.circle,
+            size: 8,
+            color: index == _index ? Theme.of(context).colorScheme.primary : Colors.grey,
+          )),
+        ),
+    ],
+  );
 }

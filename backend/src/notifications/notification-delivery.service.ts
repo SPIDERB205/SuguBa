@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -19,6 +19,43 @@ export class NotificationDeliveryService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {}
+
+  async sendTestEmail(to: string, shopName: string): Promise<{ accepted: boolean; id?: string }> {
+    const apiKey = this.config.get<string>('RESEND_API_KEY');
+    const from = this.config.get<string>('RESEND_FROM_EMAIL');
+    if (!apiKey || !from) {
+      throw new ServiceUnavailableException('Resend n’est pas configuré : vérifiez RESEND_API_KEY et RESEND_FROM_EMAIL côté backend.');
+    }
+
+    let response: Response;
+    try {
+      response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [to],
+          subject: 'SuguBa — Test de notification e-mail',
+          html: '<div style="font-family:Arial,sans-serif;line-height:1.6"><h2>Votre adresse e-mail fonctionne</h2><p>Bonjour,</p><p>Ceci est un e-mail de test envoyé par SuguBa pour vérifier l’adresse de contact de la boutique <strong>' + this.escapeHtml(shopName) + '</strong>.</p><p>Aucune donnée ni aucun statut de votre boutique n’a été modifié.</p></div>',
+        }),
+      });
+    } catch {
+      throw new ServiceUnavailableException('Impossible de joindre le service Resend. Réessayez plus tard.');
+    }
+
+    const payload = await response.json().catch(() => ({})) as { id?: string; message?: string };
+    if (!response.ok) {
+      this.logger.warn('Resend a refusé l’e-mail de test (HTTP ' + response.status + ').');
+      throw new BadGatewayException(
+        'Resend a refusé l’envoi (HTTP ' + response.status + '). ' +
+        (payload.message || 'Vérifiez le domaine expéditeur et les destinataires autorisés dans Resend.'),
+      );
+    }
+    return { accepted: true, id: payload.id };
+  }
 
   async sendMerchantUpdate(contact: MerchantContact, event: MerchantEvent): Promise<void> {
     if (!contact.externalNotificationsConsent) return;

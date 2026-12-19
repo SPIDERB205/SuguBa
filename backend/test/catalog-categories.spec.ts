@@ -116,7 +116,10 @@ describe('catalog and category contracts', () => {
     await service.publicProducts(query as CatalogQueryDto);
 
     const findManyArgs = prisma.product.findMany.mock.calls[0][0];
-    expect(findManyArgs.where.shop.neighborhood).toBe('Hamdallaye');
+    expect(findManyArgs.where.shop.neighborhood).toEqual({
+      equals: 'Hamdallaye',
+      mode: 'insensitive',
+    });
     expect(findManyArgs.skip).toBe(10);
     expect(findManyArgs.take).toBe(5);
     expect(prisma.product.count).toHaveBeenCalledWith({

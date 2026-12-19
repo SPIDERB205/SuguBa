@@ -30,4 +30,16 @@ describe('calculateCommission', () => {
     expect(result.grossPlatformCommission + result.grossMerchantProducts).toBe(9_000);
     expect(result.platformFeeShare + result.merchantFeeShare).toBe(7);
   });
+  it('applique un taux configurable', () => {
+    const result = calculateCommission({
+      subtotalProducts: 10_000,
+      discountAmount: 0,
+      deliveryFee: 0,
+      mobileMoneyFee: 0,
+      commissionRateBps: 1200,
+    });
+    expect(result.grossPlatformCommission).toBe(1_200);
+    expect(result.grossMerchantProducts).toBe(8_800);
+  });
+
 });

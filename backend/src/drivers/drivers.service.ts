@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Role, UserStatus } from '@prisma/client';
+import { DriverDocumentType, DriverDocumentStatus, Role, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/types/request-user.type';
 import { hasPermission, PERMISSIONS } from '../lib/permissions';
@@ -148,6 +148,85 @@ export class DriversService {
       data: { driverLastLatitude: latitude, driverLastLongitude: longitude, driverLocationUpdatedAt: new Date() },
     });
     return { received: true };
+  }
+
+
+  async listDocuments(actor: RequestUser, driverId: string) {
+    if (actor.role === Role.DRIVER) {
+      if (actor.id !== driverId) throw new ForbiddenException('Vous ne pouvez consulter que vos propres documents.');
+    } else {
+      this.assertAdminPermission(actor, PERMISSIONS.users.view_user);
+    }
+    const driver = await this.prisma.user.findFirst({ where: { id: driverId, role: Role.DRIVER }, select: { id: true } });
+    if (!driver) throw new NotFoundException('Livreur introuvable.');
+    return this.prisma.driverDocument.findMany({
+      where: { driverId },
+      select: {
+        id: true, driverId: true, type: true, status: true, originalName: true,
+        mimeType: true, size: true, createdAt: true, reviewedAt: true, reviewNote: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async addDocument(actor: RequestUser, driverId: string, file: {
+    originalname: string; filename: string; mimetype: string; size: number;
+  }, type: string) {
+    if (actor.role !== Role.DRIVER || actor.id !== driverId) {
+      throw new ForbiddenException('Seul le livreur connecté peut déposer ses documents.');
+    }
+    const driver = await this.prisma.user.findFirst({ where: { id: driverId, role: Role.DRIVER }, select: { id: true, status: true } });
+    if (!driver) throw new NotFoundException('Compte livreur introuvable.');
+    if (driver.status === UserStatus.SUSPENDED || driver.status === UserStatus.DELETED || driver.status === UserStatus.REFUSED) {
+      throw new ForbiddenException('Ce compte ne peut pas déposer de document actuellement.');
+    }
+    if (!Object.values(DriverDocumentType).includes(type as DriverDocumentType)) {
+      throw new BadRequestException('Type de document invalide.');
+    }
+    return this.prisma.driverDocument.create({
+      data: {
+        driverId, type: type as DriverDocumentType, originalName: file.originalname,
+        storedName: file.filename, mimeType: file.mimetype, size: file.size, uploadedById: actor.id,
+      },
+      select: {
+        id: true, driverId: true, type: true, status: true, originalName: true,
+        mimeType: true, size: true, createdAt: true,
+      },
+    });
+  }
+
+  async getDocumentFile(actor: RequestUser, driverId: string, documentId: string) {
+    if (actor.role === Role.DRIVER) {
+      if (actor.id !== driverId) throw new ForbiddenException('Accès limité à vos propres documents.');
+    } else {
+      this.assertAdminPermission(actor, PERMISSIONS.users.view_user);
+    }
+    const document = await this.prisma.driverDocument.findFirst({ where: { id: documentId, driverId } });
+    if (!document) throw new NotFoundException('Document introuvable.');
+    return document;
+  }
+
+  async reviewDocument(actor: RequestUser, driverId: string, documentId: string, status: 'APPROVED' | 'REJECTED', note?: string) {
+    this.assertAdminPermission(actor, PERMISSIONS.users.manage_user_status);
+    if (status === 'REJECTED' && !note?.trim()) {
+      throw new BadRequestException('Un motif est obligatoire pour refuser un document.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const document = await tx.driverDocument.findFirst({ where: { id: documentId, driverId } });
+      if (!document) throw new NotFoundException('Document introuvable.');
+      const reviewed = await tx.driverDocument.update({
+        where: { id: documentId },
+        data: { status: status as DriverDocumentStatus, reviewedAt: new Date(), reviewedById: actor.id, reviewNote: note?.trim() || null },
+        select: { id: true, type: true, status: true, reviewedAt: true, reviewNote: true },
+      });
+      await tx.driverAudit.create({
+        data: {
+          driverId, actorId: actor.id, action: status === 'APPROVED' ? 'DOCUMENT_APPROVED' : 'DOCUMENT_REJECTED',
+          details: { documentId, type: document.type, note: note?.trim() || null },
+        },
+      });
+      return reviewed;
+    });
   }
 
   private assertAdminPermission(actor: RequestUser, permission: string) {

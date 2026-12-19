@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { getJwtSecret } from './jwt.config';
-import { resolvePermissions } from '../lib/permissions';
+import { isAdminMfaMandatory, resolvePermissions } from '../lib/permissions';
 import { Request } from 'express';
 
 @Injectable()
@@ -26,6 +26,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         id: true, phone: true, role: true, status: true, isSuperAdmin: true,
         accessRole: { select: { permissions: { select: { permissionCode: true } } } },
         permissionOverrides: { select: { permissionCode: true, allowed: true } },
+        adminMfa: { select: { enabledAt: true } },
       },
     });
 
@@ -37,11 +38,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         || /^\/shops\/[^/]+\/documents(?:\/[^/]+\/file)?$/.test(path);
       const isShopConsentRoute = /^\/api\/v1\/shops\/[^/]+\/notification-preferences$/.test(path)
         || /^\/shops\/[^/]+\/notification-preferences$/.test(path);
+      const isNotificationPreferenceRoute = isShopConsentRoute;
       const isNotificationRoute = /^\/api\/v1\/notifications(?:\/[^/]+\/read|\/read-all)?$/.test(path)
         || /^\/notifications(?:\/[^/]+\/read|\/read-all)?$/.test(path);
       const allowedDocumentRequest = isDocumentRoute && ['GET', 'POST'].includes(request.method);
+      const allowedNotificationPreferenceRequest = isNotificationPreferenceRoute && request.method === 'PATCH';
       const allowedNotificationRequest = (isNotificationRoute && ['GET', 'PATCH'].includes(request.method))
-        || (isShopConsentRoute && request.method === 'PATCH');
+        || allowedNotificationPreferenceRequest;
       if (user.role !== 'MERCHANT' || user.status !== UserStatus.PENDING || !payload.shopId || (!allowedDocumentRequest && !allowedNotificationRequest)) {
         throw new UnauthorizedException('Jeton d’onboarding limité au suivi du dossier marchand.');
       }
@@ -49,7 +52,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (!shop) throw new UnauthorizedException('Dossier marchand invalide.');
       if (isDocumentRoute && !path.includes(`/shops/${shop.id}/documents`)) throw new UnauthorizedException('Dossier marchand invalide.');
       if (
-        isShopConsentRoute &&
+        isNotificationPreferenceRoute &&
         path !== `/shops/${shop.id}/notification-preferences` &&
         path !== `/api/v1/shops/${shop.id}/notification-preferences`
       ) {
@@ -60,11 +63,26 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (user.status !== UserStatus.ACTIVE) throw new UnauthorizedException('Compte introuvable ou inactif.');
 
+    const permissions = resolvePermissions(
+      user.accessRole.permissions.map((permission) => permission.permissionCode),
+      user.permissionOverrides,
+      user.isSuperAdmin,
+    );
+    const requiresMfa = user.role === 'ADMIN' && (
+      Boolean(user.adminMfa?.enabledAt) || isAdminMfaMandatory(user.isSuperAdmin, permissions)
+    );
+
     let sessionId: string | undefined;
     if (user.role === 'ADMIN') {
       if (!payload.sid) throw new UnauthorizedException('Session administrateur invalide. Veuillez vous reconnecter.');
-      const session = await this.prisma.adminSession.findFirst({ where: { id: payload.sid, userId: user.id, revokedAt: null, expiresAt: { gt: new Date() } }, select: { id: true } });
+      const session = await this.prisma.adminSession.findFirst({
+        where: { id: payload.sid, userId: user.id, revokedAt: null, expiresAt: { gt: new Date() } },
+        select: { id: true, mfaVerifiedAt: true },
+      });
       if (!session) throw new UnauthorizedException('Session administrateur révoquée ou expirée.');
+      if (requiresMfa && (!user.adminMfa?.enabledAt || !session.mfaVerifiedAt)) {
+        throw new UnauthorizedException('Une vérification MFA est obligatoire. Déconnectez-vous puis reconnectez-vous.');
+      }
       sessionId = session.id;
     }
 
@@ -75,11 +93,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: user.role,
       status: user.status,
       isSuperAdmin: user.isSuperAdmin,
-      permissions: resolvePermissions(
-        user.accessRole.permissions.map((permission) => permission.permissionCode),
-        user.permissionOverrides,
-        user.isSuperAdmin,
-      ),
+      permissions,
     };
   }
 }

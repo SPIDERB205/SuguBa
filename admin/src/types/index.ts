@@ -50,9 +50,16 @@ export type Shop = {
   name: string;
   slug: string;
   description?: string | null;
+  bannerUrl?: string | null;
+  bannerUrls?: string[];
+  openingHours?: string | null;
+  weeklyHours?: Record<string, { closed: boolean; intervals: Array<{ open: string; close: string }> }> | null;
   region: string;
   neighborhood: string;
   shopPhone: string;
+  email?: string | null;
+  externalNotificationsConsent?: boolean;
+  externalNotificationsConsentAt?: string | null;
   merchantCode?: string | null;
   merchantCodeProvider?: string | null;
   documents?: ShopDocument[];

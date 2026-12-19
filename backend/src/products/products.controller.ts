@@ -29,6 +29,7 @@ import {
   productQuerySchema,
   updateProductSchema,
   variantSchema,
+  imageUrlSchema,
 } from '../common/validation/schemas';
 @Controller('products')
 @UseGuards(JwtAuthGuard)
@@ -103,7 +104,7 @@ export class ProductsController {
   async addImage(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUUIDPipe) productId: string,
-    @Body(new ZodValidationPipe(z.object({ url: z.string().trim().url().max(500), position: z.coerce.number().int().min(0).default(0) })))
+    @Body(new ZodValidationPipe(z.object({ url: imageUrlSchema, position: z.coerce.number().int().min(0).default(0) })))
     dto: { url: string; position?: number },
   ) {
     return this.productsService.addImage(user, productId, dto);

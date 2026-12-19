@@ -1,36 +1,7 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
-
-const API_BASE =
-  (import.meta as ImportMeta & { env?: Record<string, string> }).env
-    ?.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1';
-
-type MerchantDocument = {
-  id: string;
-  type: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
-  originalName: string;
-  createdAt: string;
-  reviewedAt: string | null;
-  reviewNote: string | null;
-};
-type MerchantNotification = { id: string; type: string; title: string; message: string; link: string | null; readAt: string | null; createdAt: string; };
-type DossierSession = {
-  access_token: string;
-  shopId: string;
-  shopName: string;
-  accountStatus: string;
-  isVerified: boolean;
-  isPublished: boolean;
-  externalNotificationsConsent: boolean;
-};
-
-const documentTypes = [
-  { value: 'BUSINESS_REGISTRATION', label: 'Registre de commerce / justificatif d’activité', required: true },
-  { value: 'OWNER_IDENTITY', label: 'Pièce d’identité du responsable', required: true },
-  { value: 'PROOF_OF_ADDRESS', label: 'Justificatif d’adresse', required: true },
-  { value: 'TAX_CERTIFICATE', label: 'Document fiscal', required: false },
-  { value: 'OTHER', label: 'Autre justificatif', required: false },
-];
+import { FormEvent, useState } from 'react';
+import MerchantDocumentsSection from './components/MerchantDocumentsSection';
+import MerchantNotificationsSection from './components/MerchantNotificationsSection';
+import { API_BASE, api, useMerchantPortalData, type DossierSession, type MerchantDocument } from './hooks/useMerchantPortalData';
 
 const statusLabels: Record<string, string> = {
   PENDING: 'En attente de vérification',
@@ -38,48 +9,16 @@ const statusLabels: Record<string, string> = {
   REJECTED: 'À remplacer',
 };
 
-async function api<T>(path: string, token: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { Authorization: `Bearer ${token}`, ...options.headers },
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    const message = Array.isArray(data.message) ? data.message.join(', ') : data.message;
-    throw new Error(message || 'Une erreur est survenue.');
-  }
-  return data as T;
-}
-
 export default function MerchantPortal({ onBack }: { onBack: () => void }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [session, setSession] = useState<DossierSession | null>(null);
-  const [documents, setDocuments] = useState<MerchantDocument[]>([]);
-  const [notifications, setNotifications] = useState<MerchantNotification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [error, setError] = useState('');
+  const { documents, setDocuments, notifications, setNotifications, unreadCount, setUnreadCount, loadDocuments, loadNotifications } =
+    useMerchantPortalData(session, setError);
   const [files, setFiles] = useState<Record<string, File | null>>({});
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  const loadDocuments = useCallback(async (current: DossierSession) => {
-    const result = await api<MerchantDocument[]>(`/shops/${current.shopId}/documents`, current.access_token);
-    setDocuments(result);
-  }, []);
-
-  const loadNotifications = useCallback(async (current: DossierSession) => {
-    const result = await api<{ items: MerchantNotification[]; unreadCount: number }>('/notifications', current.access_token);
-    setNotifications(result.items);
-    setUnreadCount(result.unreadCount);
-  }, []);
-
-  useEffect(() => {
-    if (!session) return;
-    void Promise.all([loadDocuments(session), loadNotifications(session)]).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : 'Impossible de charger le dossier.');
-    });
-  }, [session, loadDocuments, loadNotifications]);
 
   const login = async (event: FormEvent) => {
     event.preventDefault();
@@ -123,12 +62,14 @@ export default function MerchantPortal({ onBack }: { onBack: () => void }) {
     if (!session) return;
     setLoading(true); setError(''); setNotice('');
     try {
-      await api(`/shops/${session.shopId}/notification-preferences`, session.access_token, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ externalNotificationsConsent: enabled }),
-      });
-      setSession(current => current ? { ...current, externalNotificationsConsent: enabled } : current);
+      const result = await api<{ externalNotificationsConsent: boolean; externalNotificationsConsentAt: string | null }>(
+        `/shops/${session.shopId}/notification-preferences`, session.access_token, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ externalNotificationsConsent: enabled }),
+        },
+      );
+      setSession(current => current ? { ...current, ...result } : current);
       setNotice(enabled ? 'Notifications WhatsApp / e-mail autorisées.' : 'Notifications externes désactivées. Les notifications dans le portail restent actives.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de modifier vos préférences.');
@@ -177,54 +118,23 @@ export default function MerchantPortal({ onBack }: { onBack: () => void }) {
             {session.isVerified && <p className="muted">Votre dossier est vérifié. La publication de votre boutique est une étape distincte.</p>}
             <button type="button" className="text-button" onClick={() => { setSession(null); setDocuments([]); }}>Se déconnecter du dossier</button>
           </div>
-          <section className="merchant-notifications merchant-notification-preferences">
-            <div>
-              <h4>Notifications WhatsApp et e-mail</h4>
-              <p className="muted">Les notifications dans votre espace marchand restent toujours disponibles.</p>
-            </div>
-            <label className="field consent-field">
-              <input type="checkbox" checked={session.externalNotificationsConsent} disabled={loading} onChange={event => void updateNotificationConsent(event.target.checked)} />
-              Autoriser l’envoi des alertes importantes par WhatsApp et/ou e-mail.
-            </label>
-          </section>
-          <section className="merchant-notifications">
-            <div className="section-head">
-              <h4>Notifications {unreadCount > 0 && <span className="notification-count">{unreadCount} non lue(s)</span>}</h4>
-              <button type="button" className="text-button" onClick={() => void loadNotifications(session)}>Actualiser</button>
-            </div>
-            {notifications.length === 0 ? <p className="muted">Aucune notification pour le moment.</p> : notifications.map(item => (
-              <article className={'merchant-notification ' + (item.readAt ? 'read' : 'unread')} key={item.id}>
-                <div><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.createdAt).toLocaleString('fr-FR')}</small></div>
-                {!item.readAt && <button type="button" className="text-button" onClick={() => void markNotificationRead(item.id)}>Marquer comme lue</button>}
-              </article>
-            ))}
-          </section>
-          <h4>Mes justificatifs</h4>
-          <p className="muted">Formats acceptés : PDF, JPG et PNG. Taille maximale : 10 Mo. Une nouvelle transmission crée une nouvelle version qui sera examinée à son tour.</p>
-          <div className="dossier-documents">
-            {documentTypes.map(type => {
-              const document = latestByType.get(type.value);
-              const canReplace = !document || document.status === 'REJECTED';
-              return (
-                <article className="dossier-document" key={type.value}>
-                  <div>
-                    <strong>{type.label} {type.required && <span className="required-label">Obligatoire</span>}</strong>
-                    {document ? <>
-                      <p className="muted">{document.originalName} · {new Date(document.createdAt).toLocaleDateString('fr-FR')}</p>
-                      <span className={`document-status ${document.status.toLowerCase()}`}>{statusLabels[document.status] ?? document.status}</span>
-                      {document.reviewNote && <p className="review-note">Motif / commentaire : {document.reviewNote}</p>}
-                    </> : <p className="muted">Aucun document transmis.</p>}
-                  </div>
-                  {canReplace && <div className="document-upload">
-                    <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={event => setFiles(current => ({ ...current, [type.value]: event.target.files?.[0] ?? null }))} />
-                    <button type="button" disabled={loading || !files[type.value]} onClick={() => void upload(type.value)}>
-                      {document?.status === 'REJECTED' ? 'Remplacer le document' : 'Transmettre'}
-                    </button>
-                  </div>}
-                </article>
-              );
-            })}
-          </div>
+          <MerchantNotificationsSection
+            externalNotificationsConsent={session.externalNotificationsConsent}
+            externalNotificationsConsentAt={session.externalNotificationsConsentAt}
+            loading={loading}
+            unreadCount={unreadCount}
+            notifications={notifications}
+            onConsentChange={(enabled) => void updateNotificationConsent(enabled)}
+            onRefresh={() => void loadNotifications(session)}
+            onMarkRead={(id) => void markNotificationRead(id)}
+          />
+          <MerchantDocumentsSection
+            latestByType={latestByType}
+            files={files}
+            loading={loading}
+            onFileChange={(type, file) => setFiles(current => ({ ...current, [type]: file }))}
+            onUpload={(type) => void upload(type)}
+          />
           <button type="button" className="secondary" disabled={loading} onClick={() => void loadDocuments(session)}>Actualiser le dossier</button>
         </>
       )}

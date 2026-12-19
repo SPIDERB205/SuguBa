@@ -24,6 +24,7 @@ type ClaimListInput = {
   category?: ClaimCategory;
   q?: string;
   customerId?: string;
+  assignedToId?: string;
 };
 
 @Injectable()
@@ -68,6 +69,7 @@ export class ClaimsService {
       ...(query.priority ? { priority: query.priority } : {}),
       ...(query.category ? { category: query.category } : {}),
       ...(query.customerId ? { customerId: query.customerId } : {}),
+      ...(query.assignedToId ? { assignedToId: query.assignedToId === 'UNASSIGNED' ? null : query.assignedToId } : {}),
       ...(query.q ? {
         OR: [
           { subject: { contains: query.q, mode: 'insensitive' as const } },
@@ -106,18 +108,41 @@ export class ClaimsService {
 
   async assign(id: string, assigneeId: string | null, actor: RequestUser) {
     const claim = await this.findOne(id);
+    let assignee: { id: string; name: string; role: Role; status: string } | null = null;
     if (assigneeId) {
-      const assignee = await this.prisma.user.findUnique({ where: { id: assigneeId }, select: { id: true, role: true, status: true } });
+      assignee = await this.prisma.user.findUnique({
+        where: { id: assigneeId },
+        select: { id: true, name: true, role: true, status: true },
+      });
       if (!assignee || assignee.role !== Role.ADMIN || assignee.status !== 'ACTIVE') {
         throw new BadRequestException('Le responsable doit être un administrateur actif.');
       }
     }
+    const previousAssignee = claim.assignedTo?.name ?? null;
+    const nextAssignee = assignee?.name ?? null;
     await this.prisma.$transaction([
       this.prisma.claim.update({ where: { id }, data: { assignedToId: assigneeId } }),
       this.prisma.claimAudit.create({
-        data: { claimId: id, actorId: actor.id, action: assigneeId ? 'ASSIGNED' : 'UNASSIGNED', note: assigneeId ? 'Réclamation affectée.' : 'Affectation retirée.', details: { assignedToId: assigneeId } },
+        data: {
+          claimId: id,
+          actorId: actor.id,
+          action: assigneeId ? (claim.assignedToId ? 'REASSIGNED' : 'ASSIGNED') : 'UNASSIGNED',
+          note: `Responsable : ${previousAssignee ?? 'Non attribuée'} → ${nextAssignee ?? 'Non attribuée'}.`,
+          details: { previousAssignedToId: claim.assignedToId, assignedToId: assigneeId },
+        },
       }),
     ]);
+    if (assigneeId && assigneeId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: assigneeId,
+          type: 'CLAIM_ASSIGNED',
+          title: 'Réclamation affectée',
+          message: `La réclamation « ${claim.subject} » vous a été affectée.`,
+          link: '/claims',
+        },
+      });
+    }
     return this.findOne(id);
   }
 
@@ -160,6 +185,29 @@ export class ClaimsService {
         },
       }),
     ]);
+    // The customer receives only the public status/resolution update. Internal notes are never copied here.
+    await this.prisma.notification.create({
+      data: {
+        userId: current.customerId,
+        type: 'CLAIM_STATUS_CHANGED',
+        title: 'Mise à jour de votre réclamation',
+        message: status === ClaimStatus.RESOLVED || status === ClaimStatus.REJECTED
+          ? `Votre réclamation « ${current.subject} » a été traitée : ${resolution?.trim()}.`
+          : `Le statut de votre réclamation « ${current.subject} » a changé : ${status}.`,
+        link: '/?view=my-claims',
+      },
+    });
+    if (current.assignedToId && current.assignedToId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: current.assignedToId,
+          type: 'CLAIM_STATUS_CHANGED',
+          title: 'Réclamation mise à jour',
+          message: `La réclamation « ${current.subject} » est maintenant au statut ${status}.`,
+          link: '/claims',
+        },
+      });
+    }
     return this.findOne(id);
   }
   async addMessage(id: string, body: string, isInternal: boolean, actor: RequestUser) {

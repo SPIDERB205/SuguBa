@@ -2,7 +2,8 @@ import { PaymentProvider } from '@prisma/client';
 
 export type InitiateProviderPayment = {
   transactionId: string;
-  orderId: string;
+  orderId?: string;
+  orderGroupId?: string;
   amount: number;
   currency: 'XOF';
   phone: string;

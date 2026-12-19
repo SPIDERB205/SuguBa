@@ -19,7 +19,17 @@ export function allocateRefund(input: {
 }): RefundAllocation {
   const vals = Object.values(input);
   if (vals.some((v) => !Number.isSafeInteger(v) || v < 0)) throw new Error('Montant de remboursement invalide.');
-  if (input.commissionBase <= 0) throw new Error('Assiette de commission invalide.');
+  if (input.commissionBase === 0) {
+    if (input.productRefund !== 0 || input.alreadyRefundedProduct !== 0 || input.grossPlatformCommission !== 0) {
+      throw new Error('Assiette de commission invalide.');
+    }
+    return {
+      platformProductRefund: 0,
+      merchantProductRefund: 0,
+      merchantDeliveryRefund: input.deliveryRefund,
+    };
+  }
+  if (input.commissionBase < 0) throw new Error('Assiette de commission invalide.');
   if (input.alreadyRefundedProduct + input.productRefund > input.commissionBase) {
     throw new Error('Le remboursement produits dépasse le montant initial.');
   }

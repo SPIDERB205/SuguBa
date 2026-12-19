@@ -4,9 +4,13 @@ import PaymentsDashboard from './PaymentsDashboard';
 import PaymentFilters from './PaymentFilters';
 import TransactionsTable from './TransactionsTable';
 import TransactionDetails from './TransactionDetails';
+import ManualPaymentsPanel from './ManualPaymentsPanel';
+import PaymentProvidersPanel from './PaymentProvidersPanel';
 import type { PaymentDashboardData, PaymentPage, PaymentTransaction, PaymentTransactionDetail } from './types/payments.types';
 
 const initialFilters = { status: '', provider: '', from: '', to: '' };
+type PaymentView = 'transactions' | 'manual' | 'providers';
+
 export default function PaymentsModule({ search }: { search: string }) {
   const [filters, setFilters] = useState(initialFilters);
   const [page, setPage] = useState(1);
@@ -19,6 +23,8 @@ export default function PaymentsModule({ search }: { search: string }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [activeView, setActiveView] = useState<PaymentView>('transactions');
+  const [refunding, setRefunding] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try { setDashboard(await apiRequest<PaymentDashboardData>(`/admin/payments/dashboard?days=${days}`)); }
@@ -53,21 +59,45 @@ export default function PaymentsModule({ search }: { search: string }) {
     finally { setDetailLoading(false); }
   };
 
+  const createRefund = async (input: { productAmount: number; deliveryAmount: number; reason: string; idempotencyKey: string }) => {
+    if (!selected) return;
+    setRefunding(true);
+    try {
+      await apiRequest(`/admin/orders/${selected.orderId}/refunds`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      const refreshed = await apiRequest<PaymentTransactionDetail>(`/admin/payments/${selected.id}`);
+      setSelected(refreshed);
+      await load();
+      await loadDashboard();
+    } finally {
+      setRefunding(false);
+    }
+  };
+
   return <div className="payments-page">
     <PaymentsDashboard data={dashboard} days={days} onDaysChange={setDays} />
-    <div className="payments-layout">
-      <section className="panel content-panel">
-        <div className="panel-header"><div><p className="small-label">Historique des encaissements</p><h3>{total} transaction(s)</h3></div>
-          <button className="ghost-btn" type="button" disabled={loading} onClick={() => { void load(); void loadDashboard(); }}>Actualiser</button>
-        </div>
-        <PaymentFilters value={filters} onChange={setFilters} />
-        {error && <div className="error-box" role="alert">{error}</div>}
-        <TransactionsTable items={items} loading={loading} onOpen={(item) => void open(item)} />
-        <div className="pagination-row"><button className="ghost-btn" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>Précédent</button>
-          <span>Page {page} / {pages}</span><button className="ghost-btn" disabled={page >= pages || loading} onClick={() => setPage((value) => value + 1)}>Suivant</button>
-        </div>
-      </section>
-      <TransactionDetails transaction={selected} loading={detailLoading} onClose={() => setSelected(null)} />
+    <div className="payments-view-tabs" role="tablist" aria-label="Gestion des paiements">
+      <button type="button" role="tab" aria-selected={activeView === 'transactions'} className={activeView === 'transactions' ? 'is-active' : ''} onClick={() => setActiveView('transactions')}>Transactions automatiques</button>
+      <button type="button" role="tab" aria-selected={activeView === 'manual'} className={activeView === 'manual' ? 'is-active' : ''} onClick={() => setActiveView('manual')}>Déclarations manuelles</button>
+      <button type="button" role="tab" aria-selected={activeView === 'providers'} className={activeView === 'providers' ? 'is-active' : ''} onClick={() => setActiveView('providers')}>Opérateurs</button>
     </div>
+    {activeView === 'providers' ? <PaymentProvidersPanel />
+      : activeView === 'manual' ? <ManualPaymentsPanel />
+      : <div className="payments-layout">
+        <section className="panel content-panel">
+          <div className="panel-header"><div><p className="small-label">Historique des encaissements</p><h3>{total} transaction(s)</h3></div>
+            <button className="ghost-btn" type="button" disabled={loading} onClick={() => { void load(); void loadDashboard(); }}>Actualiser</button>
+          </div>
+          <PaymentFilters value={filters} onChange={setFilters} />
+          {error && <div className="error-box" role="alert">{error}</div>}
+          <TransactionsTable items={items} loading={loading} onOpen={(item) => void open(item)} />
+          <div className="pagination-row"><button className="ghost-btn" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>Précédent</button>
+            <span>Page {page} / {pages}</span><button className="ghost-btn" disabled={page >= pages || loading} onClick={() => setPage((value) => value + 1)}>Suivant</button>
+          </div>
+        </section>
+        <TransactionDetails transaction={selected} loading={detailLoading} onClose={() => setSelected(null)} onRefund={createRefund} refunding={refunding} />
+      </div>}
   </div>;
 }

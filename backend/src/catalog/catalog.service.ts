@@ -5,15 +5,52 @@ import { CatalogQueryDto } from './dto/catalog-query.dto';
 import { publicShopSelect, publicShopWhere } from '../common/shop-availability';
 import {
   MAX_CATALOG_OFFSET,
+  ProductReviewInput,
   PublicShopQueryInput,
 } from '../common/validation/schemas';
+
+type PublicShopQuery = Omit<PublicShopQueryInput, 'verifiedOnly'> & { verifiedOnly?: boolean };
+type CatalogSort =
+  | 'recommended'
+  | 'newest'
+  | 'name'
+  | 'price_asc'
+  | 'price_desc'
+  | 'best_selling'
+  | 'promotions';
+type CatalogProductQuery = Omit<CatalogQueryDto, 'sort'> & {
+  shopCategoryId?: string;
+  minRating?: number;
+  sort?: CatalogSort;
+};
+
+function normalizeBannerUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const markdownLink = trimmed.match(/^\[(.*?)\]\((https?:\/\/.*?)\)$/i);
+  return markdownLink ? markdownLink[2] : trimmed;
+}
+
+function normalizeBannerUrls(urls: string[] | null | undefined, fallback?: string | null): string[] {
+  const values = urls?.length ? urls : fallback ? [fallback] : [];
+  return values.map((url) => normalizeBannerUrl(url)).filter((url): url is string => Boolean(url));
+}
 
 @Injectable()
 export class CatalogService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async publicShops(query: PublicShopQueryInput) {
-    const where = publicShopWhere();
+  async publicShops(query: PublicShopQuery) {
+    const where: Prisma.ShopWhereInput = publicShopWhere();
+    if (query.q) {
+      where.OR = [
+        { name: { contains: query.q, mode: 'insensitive' } },
+        { description: { contains: query.q, mode: 'insensitive' } },
+      ];
+    }
+    if (query.neighborhood) where.neighborhood = { equals: query.neighborhood, mode: 'insensitive' };
+    if (query.region) where.region = { equals: query.region, mode: 'insensitive' };
+    if (query.verifiedOnly) where.isVerified = true;
     const [items, total] = await Promise.all([
       this.prisma.shop.findMany({
         where,
@@ -26,6 +63,11 @@ export class CatalogService {
           neighborhood: true,
           region: true,
           isVerified: true,
+          bannerUrl: true,
+          bannerUrls: true,
+          openingHours: true,
+          weeklyHours: true,
+          _count: { select: { products: { where: { isPublished: true } }, followers: true } },
         },
         orderBy: [{ name: 'asc' }, { id: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
@@ -33,7 +75,16 @@ export class CatalogService {
       }),
       this.prisma.shop.count({ where }),
     ]);
-    return { items, total, page: query.page, pageSize: query.pageSize };
+    return {
+      items: items.map((shop) => ({
+        ...shop,
+        bannerUrl: normalizeBannerUrl(shop.bannerUrl),
+        bannerUrls: normalizeBannerUrls(shop.bannerUrls, shop.bannerUrl),
+      })),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
   }
 
   async publicShop(id: string) {
@@ -41,15 +92,49 @@ export class CatalogService {
       where: { id, ...publicShopWhere() },
       select: {
         id: true, name: true, slug: true, description: true, logoUrl: true,
-        bannerUrl: true, neighborhood: true, region: true, isVerified: true,
-        shopPhone: true, whatsappPhone: true, openingHours: true, returnPolicy: true,
+        bannerUrl: true, bannerUrls: true, neighborhood: true, region: true, isVerified: true,
+        shopPhone: true, whatsappPhone: true, openingHours: true, weeklyHours: true, returnPolicy: true,
+        deliveryFee: true,
+        shop_categories: {
+          orderBy: { name: 'asc' },
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            parentId: true,
+            _count: { select: { products: { where: { isPublished: true } } } },
+          },
+        },
+        _count: { select: { products: { where: { isPublished: true } }, followers: true } },
       },
     });
     if (!shop) throw new NotFoundException('Boutique publique introuvable.');
-    return shop;
+    const now = new Date();
+    const [rating, reviews, promotions] = await Promise.all([
+      this.prisma.productReview.aggregate({ where: { product: { shopId: id, isPublished: true } }, _avg: { rating: true }, _count: { _all: true } }),
+      this.prisma.productReview.findMany({
+        where: { product: { shopId: id, isPublished: true } },
+        include: { user: { select: { name: true } }, product: { select: { name: true } } },
+        orderBy: { updatedAt: 'desc' }, take: 8,
+      }),
+      this.prisma.promotion.findMany({
+        where: { shopId: id, scope: 'SHOP', status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gt: now } },
+        select: { id: true, name: true, description: true, discountType: true, discountValue: true, productIds: true, startsAt: true, endsAt: true },
+        orderBy: { startsAt: 'desc' },
+      }),
+    ]);
+    return {
+      ...shop,
+      bannerUrl: normalizeBannerUrl(shop.bannerUrl),
+      bannerUrls: normalizeBannerUrls(shop.bannerUrls, shop.bannerUrl),
+      ratingAverage: rating._avg.rating === null ? null : Number(rating._avg.rating.toFixed(1)),
+      ratingCount: rating._count._all,
+      reviews,
+      promotions,
+    };
   }
 
-  async publicProducts(query: CatalogQueryDto) {
+  async publicProducts(query: CatalogProductQuery) {
     const where: Prisma.ProductWhereInput = {
       isPublished: true,
       shop: publicShopWhere(),
@@ -61,17 +146,19 @@ export class CatalogService {
     if (query.shopId) {
       where.shopId = query.shopId;
     }
+    if (query.shopCategoryId) {
+      where.shopCategoryId = query.shopCategoryId;
+    }
 
-    if (query.neighborhood) {
+    if (query.neighborhood || query.region) {
       where.shop = {
         ...publicShopWhere(),
-        ...(query.region ? { region: query.region } : {}),
-        neighborhood: query.neighborhood,
-      };
-    } else if (query.region) {
-      where.shop = {
-        ...publicShopWhere(),
-        region: query.region,
+        ...(query.region
+          ? { region: { equals: query.region, mode: 'insensitive' } }
+          : {}),
+        ...(query.neighborhood
+          ? { neighborhood: { equals: query.neighborhood, mode: 'insensitive' } }
+          : {}),
       };
     }
 
@@ -79,11 +166,23 @@ export class CatalogService {
       where.OR = [
         { name: { contains: query.q, mode: 'insensitive' } },
         { description: { contains: query.q, mode: 'insensitive' } },
+        { shop: { is: { name: { contains: query.q, mode: 'insensitive' } } } },
+        { category: { is: { name: { contains: query.q, mode: 'insensitive' } } } },
       ];
     }
 
     const hasPriceFilter =
       query.minPrice !== undefined || query.maxPrice !== undefined;
+    if (query.minRating !== undefined) where.reviews = { some: { rating: { gte: query.minRating } } };
+
+    if (query.sort === 'promotions' && query.shopId) {
+      const now = new Date();
+      const promotions = await this.prisma.promotion.findMany({ where: { shopId: query.shopId, scope: 'SHOP', status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gt: now } }, select: { productIds: true } });
+      const appliesToAll = promotions.some((promotion) => promotion.productIds.length === 0);
+      const productIds = [...new Set(promotions.flatMap((promotion) => promotion.productIds))];
+      if (!appliesToAll) where.id = { in: productIds };
+    }
+
     if (query.inStockOnly || hasPriceFilter) {
       const availableVariantWhere: Prisma.ProductVariantWhereInput = {
         stockQty: { gt: 0 },
@@ -113,7 +212,13 @@ export class CatalogService {
     ) {
       throw new BadRequestException('La pagination demandée est invalide.');
     }
-    const sort = query.sort ?? 'newest';
+    const sort = query.sort ?? 'recommended';
+    const orderBy: Prisma.ProductOrderByWithRelationInput[] =
+      sort === 'name'
+        ? [{ name: 'asc' }, { id: 'asc' }]
+        : sort === 'best_selling'
+          ? [{ orderItems: { _count: 'desc' } }, { id: 'asc' }]
+          : [{ createdAt: 'desc' }, { id: 'asc' }];
 
     if (sort === 'price_asc' || sort === 'price_desc') {
       const availableVariantConditions: Prisma.Sql[] = [
@@ -144,18 +249,40 @@ export class CatalogService {
       if (query.shopId) {
         priceSortConditions.push(Prisma.sql`p."shopId" = ${query.shopId}`);
       }
+      if (query.shopCategoryId) {
+        priceSortConditions.push(
+          Prisma.sql`p."shop_category_id" = ${query.shopCategoryId}`,
+        );
+      }
       if (query.region) {
-        priceSortConditions.push(Prisma.sql`s."region" = ${query.region}`);
+        priceSortConditions.push(
+          Prisma.sql`LOWER(s."region") = LOWER(${query.region})`,
+        );
       }
       if (query.neighborhood) {
         priceSortConditions.push(
-          Prisma.sql`s."neighborhood" = ${query.neighborhood}`,
+          Prisma.sql`LOWER(s."neighborhood") = LOWER(${query.neighborhood})`,
         );
       }
       if (query.q) {
         priceSortConditions.push(Prisma.sql`(
           p."name" ILIKE ('%' || ${query.q} || '%')
           OR p."description" ILIKE ('%' || ${query.q} || '%')
+          OR s."name" ILIKE ('%' || ${query.q} || '%')
+          OR EXISTS (
+            SELECT 1
+            FROM "categories" AS c
+            WHERE c."id" = p."categoryId"
+              AND c."name" ILIKE ('%' || ${query.q} || '%')
+          )
+        )`);
+      }
+      if (query.minRating !== undefined) {
+        priceSortConditions.push(Prisma.sql`EXISTS (
+          SELECT 1
+          FROM "product_reviews" AS r
+          WHERE r."productId" = p."id"
+            AND r."rating" >= ${query.minRating}
         )`);
       }
       if (hasPriceFilter || query.inStockOnly) {
@@ -193,6 +320,7 @@ export class CatalogService {
             category: true,
             shop: { select: publicShopSelect },
             shopCategory: { select: { id: true, name: true } },
+            reviews: { select: { rating: true } },
           },
         }),
         this.prisma.product.count({ where }),
@@ -206,7 +334,7 @@ export class CatalogService {
         return product ? [product] : [];
       });
 
-      return { items, total, page, pageSize };
+      return { items: this.withProductRatings(items), total, page, pageSize };
     }
 
     const [items, total] = await Promise.all([
@@ -218,15 +346,30 @@ export class CatalogService {
           category: true,
           shop: { select: publicShopSelect },
           shopCategory: { select: { id: true, name: true } },
+          reviews: { select: { rating: true } },
         },
-        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        orderBy,
         skip,
         take: pageSize,
       }),
       this.prisma.product.count({ where }),
     ]);
 
-    return { items, total, page, pageSize };
+    return { items: this.withProductRatings(items), total, page, pageSize };
+  }
+
+  publicCategories() {
+    return this.prisma.category.findMany({
+      where: { products: { some: { isPublished: true, shop: publicShopWhere() } } },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        parentId: true,
+        _count: { select: { products: { where: { isPublished: true, shop: publicShopWhere() } } } },
+      },
+      orderBy: { name: 'asc' },
+    });
   }
 
   async publicProduct(id: string) {
@@ -242,6 +385,7 @@ export class CatalogService {
         category: true,
         shop: { select: publicShopSelect },
         shopCategory: { select: { id: true, name: true } },
+        reviews: { select: { rating: true } },
       },
     });
 
@@ -249,6 +393,65 @@ export class CatalogService {
       throw new NotFoundException('Produit public introuvable.');
     }
 
-    return product;
+    return this.withProductRatings([product])[0];
+  }
+
+  async followShop(shopId: string, userId: string) {
+    const shop = await this.prisma.shop.findFirst({
+      where: { id: shopId, ...publicShopWhere() },
+      select: { id: true },
+    });
+    if (!shop) throw new NotFoundException('Boutique publique introuvable.');
+    return this.prisma.shopFollow.upsert({
+      where: { userId_shopId: { userId, shopId } },
+      create: { userId, shopId },
+      update: {},
+      select: { shopId: true, createdAt: true },
+    });
+  }
+
+  async unfollowShop(shopId: string, userId: string) {
+    await this.prisma.shopFollow.deleteMany({ where: { shopId, userId } });
+    return { ok: true };
+  }
+
+  async isShopFollowed(shopId: string, userId: string) {
+    const followed = await this.prisma.shopFollow.findUnique({
+      where: { userId_shopId: { userId, shopId } },
+      select: { shopId: true },
+    });
+    return { followed: Boolean(followed) };
+  }
+
+  async reviewProduct(productId: string, userId: string, input: ProductReviewInput) {
+    const purchase = await this.prisma.order.findFirst({
+      where: {
+        customerId: userId,
+        status: 'DELIVERED',
+        items: { some: { productId } },
+      },
+      select: { id: true },
+    });
+    if (!purchase) throw new NotFoundException('Achat livré introuvable pour ce produit.');
+    return this.prisma.productReview.upsert({
+      where: { userId_productId: { userId, productId } },
+      create: { userId, productId, rating: input.rating, comment: input.comment || null },
+      update: { rating: input.rating, comment: input.comment || null },
+      select: { productId: true, rating: true, comment: true, updatedAt: true },
+    });
+  }
+
+  private withProductRatings<T extends { reviews?: Array<{ rating: number }> }>(products: T[]) {
+    return products.map(({ reviews, ...product }) => {
+      if (!reviews) return product;
+
+      return {
+        ...product,
+        ratingAverage: reviews.length
+          ? Number((reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(1))
+          : null,
+        ratingCount: reviews.length,
+      };
+    });
   }
 }

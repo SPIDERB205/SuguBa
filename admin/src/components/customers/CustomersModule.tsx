@@ -9,7 +9,7 @@ import CustomerSuspendDialog from './CustomerSuspendDialog';
 import ClaimsCenter from './ClaimsCenter';
 import '../../styles/customers.css';
 
-export default function CustomersModule({ search }: { search: string }) {
+export default function CustomersModule({ search, canManageClaims = false, canAssignClaims = false }: { search: string; canManageClaims?: boolean; canAssignClaims?: boolean }) {
   const [customers,setCustomers] = useState<Customer[]>([]);
   const [total,setTotal] = useState(0);
   const [page,setPage] = useState(1);
@@ -56,7 +56,7 @@ export default function CustomersModule({ search }: { search: string }) {
       {loading ? <div className="empty-state">Chargement des clients…</div> : <CustomersTable customers={customers} onView={setSelected} onEdit={setEditing} onSuspend={setSuspendTarget}/>}
       <div className="table-pagination"><span>Page {page} / {pages}</span><div><button className="ghost-btn" disabled={page<=1 || loading} onClick={()=>setPage(page-1)}>Précédent</button><button className="ghost-btn" disabled={page>=pages || loading} onClick={()=>setPage(page+1)}>Suivant</button></div></div>
     </section>
-    <ClaimsCenter/>
+    <ClaimsCenter canManage={canManageClaims} canAssign={canAssignClaims}/>
     {selected && <div className="customer-modal-backdrop" role="presentation" onMouseDown={(event)=>event.target===event.currentTarget && setSelected(null)}><section className="customer-modal" role="dialog" aria-modal="true"><div className="modal-header"><h3>Fiche client</h3><button type="button" onClick={()=>setSelected(null)}>×</button></div><div className="modal-body"><CustomerDetails customer={selected}/></div></section></div>}
     {editing && <div className="customer-modal-backdrop" role="presentation"><section className="customer-modal customer-confirm"><div className="modal-header"><h3>Modifier le client</h3><button type="button" onClick={()=>setEditing(null)}>×</button></div><div className="modal-body"><p>Modifier le nom de <strong>{editing.name}</strong>.</p><div className="form-actions"><button className="ghost-btn" onClick={()=>setEditing(null)}>Annuler</button><button className="primary-btn" disabled={busy} onClick={()=>void saveName()}>Modifier</button></div></div></section></div>}
     {suspendTarget && <div className="customer-modal-backdrop" role="presentation"><section className="customer-modal customer-confirm"><div className="modal-header"><h3>Statut du compte</h3><button type="button" onClick={()=>setSuspendTarget(null)}>×</button></div><div className="modal-body"><CustomerSuspendDialog customerName={suspendTarget.name} busy={busy} onCancel={()=>setSuspendTarget(null)} onConfirm={()=>void changeStatus()}/></div></section></div>}

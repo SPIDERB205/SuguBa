@@ -32,4 +32,28 @@ describe('allocateRefund', () => {
     expect(() => allocateRefund({ ...base, productRefund: 1.5, deliveryRefund: 0 })).toThrow();
     expect(() => allocateRefund({ ...base, productRefund: -1, deliveryRefund: 0 })).toThrow();
   });
+  it('permet de rembourser uniquement la livraison sans assiette produit', () => {
+    expect(allocateRefund({
+      productRefund: 0,
+      deliveryRefund: 2_500,
+      commissionBase: 0,
+      grossPlatformCommission: 0,
+      alreadyRefundedProduct: 0,
+    })).toEqual({
+      platformProductRefund: 0,
+      merchantProductRefund: 0,
+      merchantDeliveryRefund: 2_500,
+    });
+  });
+
+  it('refuse une assiette nulle si un remboursement produit est demandé', () => {
+    expect(() => allocateRefund({
+      productRefund: 1,
+      deliveryRefund: 0,
+      commissionBase: 0,
+      grossPlatformCommission: 0,
+      alreadyRefundedProduct: 0,
+    })).toThrow('Assiette de commission invalide.');
+  });
+
 });

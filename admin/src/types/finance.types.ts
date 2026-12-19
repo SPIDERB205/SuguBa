@@ -20,11 +20,13 @@ export type FinanceLedgerEntry = {
   direction: string; amount: number | string; currency: string; idempotencyKey: string; createdAt: string;
   shop: { name: string } | null;
 };
+export type AdminPayoutSummary = Record<'REQUESTED'|'PROCESSING'|'SUCCEEDED'|'FAILED'|'CANCELLED',{count:number;amount:number}> & {walletPending:number;walletAvailable:number};
+export type AdminPayoutPage = {items:AdminPayout[];pagination:{page:number;limit:number;total:number;totalPages:number};summary:AdminPayoutSummary};
 export type AdminPayout = {
   id: string; mode: string; provider: string | null; amount: number | string; currency: string;
   destinationPhone: string; status: string; providerReference: string | null; processedAt: string | null;
   failureReason: string | null; createdAt: string; shop: { name: string };
-  audits: Array<{ action: string; reason: string; createdAt: string; actor: { name: string } }>;
+  audits: Array<{ id:string; actorId:string; action: string; reason: string; details?:unknown; createdAt: string; actor: { name: string } }>;
 };
 
 export type ExpenseCategory='OPERATIONS'|'TRANSPORT'|'EQUIPMENT'|'MARKETING'|'SALARIES'|'UTILITIES'|'RENT'|'MAINTENANCE'|'OTHER';
@@ -53,4 +55,14 @@ export type FinancePeriodChecklist={
 
 export type ReconciliationLineStatus='MATCHED'|'AMOUNT_MISMATCH'|'MISSING_INTERNAL'|'DUPLICATE'|'NOT_SETTLED';
 export type PaymentReconciliationBatch={id:string;provider:'ORANGE_MONEY'|'WAVE'|'MOOV_MONEY';fileName:string;periodStart:string;periodEnd:string;totalRows:number;matchedRows:number;exceptionRows:number;totalAmount:number|string;createdAt:string;createdBy:{id:string;name:string}};
-export type PaymentReconciliationDetail=PaymentReconciliationBatch&{lines:Array<{id:string;rowNumber:number;externalTransactionId:string|null;providerReference:string|null;transactionDate:string;amount:number|string;currency:string;providerStatus:string;phone:string|null;status:ReconciliationLineStatus;difference:number|string|null;paymentTransaction:{id:string;providerReference:string|null;externalTransactionId:string|null;status:string;amount:number|string;order:{id:string}}|null}>};
+export type PaymentReconciliationDecision={id:string;decision:'MATCH'|'REJECT';reason:string;previousStatus:ReconciliationLineStatus;paymentTransactionId:string|null;createdAt:string;actor:{id:string;name:string}};
+export type PaymentReconciliationDetail=PaymentReconciliationBatch&{lines:Array<{id:string;rowNumber:number;externalTransactionId:string|null;providerReference:string|null;transactionDate:string;amount:number|string;currency:string;providerStatus:string;phone:string|null;status:ReconciliationLineStatus;difference:number|string|null;paymentTransaction:{id:string;providerReference:string|null;externalTransactionId:string|null;status:string;amount:number|string;order:{id:string}}|null;decisions:PaymentReconciliationDecision[]}>};
+
+export type CommissionRateAudit = { id:string; previousRateBps:number; newRateBps:number; changedById:string; reason:string|null; createdAt:string };
+export type CommissionRateSettings = { rateBps:number; updatedAt:string; history:CommissionRateAudit[] };
+
+export type PayoutReconciliationStatus='MATCHED'|'AMOUNT_MISMATCH'|'MISSING_INTERNAL'|'DUPLICATE'|'NOT_SETTLED';
+export type PayoutReconciliationBatch={id:string;provider:'ORANGE_MONEY'|'WAVE'|'MOOV_MONEY';fileName:string;periodStart:string;periodEnd:string;totalRows:number;matchedRows:number;exceptionRows:number;totalAmount:number|string;createdAt:string;createdBy:{id:string;name:string}};
+export type PayoutReconciliationDetail=PayoutReconciliationBatch&{lines:Array<{id:string;rowNumber:number;providerReference:string|null;transactionDate:string;amount:number|string;currency:string;providerStatus:string;phone:string|null;status:PayoutReconciliationStatus;difference:number|string|null;merchantPayout:{id:string;amount:number|string;status:string;providerReference:string|null;destinationPhone:string;shop:{name:string}}|null}>};
+
+export type PaymentReconciliationCandidate={id:string;provider:string;status:string;amount:number|string;currency:string;externalTransactionId:string|null;providerReference:string|null;paidAt:string|null;createdAt:string;order:{id:string}|null};

@@ -19,10 +19,10 @@ import { RequireRoles } from '../common/guards/roles.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/types/request-user.type';
 import { OrdersService } from './orders.service';
-import { CreateOrderDto } from './dto/create-order.dto';
+import { CreateCheckoutDto, CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
-import { createOrderSchema, orderListQuerySchema, updateOrderStatusSchema } from '../common/validation/schemas';
+import { createCheckoutSchema, createOrderSchema, orderListQuerySchema, updateOrderStatusSchema } from '../common/validation/schemas';
 import { hasPermission, PERMISSIONS } from '../lib/permissions';
 
 @Controller('orders')
@@ -47,6 +47,21 @@ export class OrdersController {
       type: 'text/csv; charset=utf-8',
       disposition: 'attachment; filename="commandes-suguba.csv"',
     });
+  }
+
+  @Post('checkout')
+  async checkout(@CurrentUser() user: RequestUser, @Body(new ZodValidationPipe(createCheckoutSchema)) dto: CreateCheckoutDto) {
+    if (!hasPermission(user, PERMISSIONS.orders.add_order)) throw new ForbiddenException('Permission manquante pour commander.');
+    if (user.role !== 'CLIENT' && user.role !== 'MERCHANT' && user.role !== Role.ADMIN) {
+      throw new ForbiddenException('Seuls les clients, marchands ou administrateurs autorisés peuvent commander.');
+    }
+    if (user.role === Role.ADMIN && !dto.customerId) {
+      throw new ForbiddenException('Un client est requis pour créer une commande administrative.');
+    }
+    if (user.role !== Role.ADMIN && dto.customerId && dto.customerId !== user.id) {
+      throw new ForbiddenException('Vous ne pouvez commander que pour votre propre compte.');
+    }
+    return this.ordersService.checkout(dto.customerId ?? user.id, dto);
   }
 
   @Post()

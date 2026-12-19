@@ -17,6 +17,7 @@ import { CreateProductVariantDto } from './dto/create-product-variant.dto';
 import { PERMISSIONS, assertShopPermission } from '../lib/permissions';
 import { isShopPublic, publicShopSelect, publicShopWhere } from '../common/shop-availability';
 import { validatePriceTiers } from '../common/bulk-pricing';
+import { notifyShopMembers } from '../notifications/notifications.service';
 
 @Injectable()
 export class ProductsService {
@@ -249,7 +250,7 @@ export class ProductsService {
       },
     } satisfies Prisma.ProductUncheckedCreateInput;
 
-    return this.prisma.$transaction(async (tx) => {
+    const createdProduct = await this.prisma.$transaction(async (tx) => {
       const currentShop = await tx.shop.findUnique({
         where: { id: shop.id },
         select: {
@@ -282,6 +283,14 @@ export class ProductsService {
         },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    await notifyShopMembers(this.prisma, shop.id, PERMISSIONS.products.view_product, {
+      type: 'PRODUCT_CREATED',
+      title: 'Nouveau produit',
+      message: `Le produit « ${createdProduct.name} » a été ajouté au catalogue.`,
+      link: '/products',
+    });
+    return createdProduct;
   }
 
   async update(user: RequestUser, productId: string, dto: UpdateProductDto) {
@@ -311,7 +320,7 @@ export class ProductsService {
       }
     }
 
-    return this.prisma.product.update({
+    const updatedProduct = await this.prisma.product.update({
       where: { id: productId },
       data: {
         ...(dto.categoryId !== undefined && { categoryId: dto.categoryId }),
@@ -330,6 +339,17 @@ export class ProductsService {
         shopCategory: { select: { id: true, name: true } },
       },
     });
+    if (dto.isPublished !== undefined && dto.isPublished !== product.isPublished) {
+      await notifyShopMembers(this.prisma, product.shopId, PERMISSIONS.products.view_product, {
+        type: dto.isPublished ? 'PRODUCT_PUBLISHED' : 'PRODUCT_UNPUBLISHED',
+        title: dto.isPublished ? 'Produit publié' : 'Publication retirée',
+        message: dto.isPublished
+          ? `Le produit « ${updatedProduct.name} » est maintenant publié.`
+          : `Le produit « ${updatedProduct.name} » n’est plus publié.`,
+        link: '/products',
+      });
+    }
+    return updatedProduct;
   }
 
   private async assertProductCategories(
@@ -453,7 +473,7 @@ export class ProductsService {
 
     const price = dto.price !== undefined ? new Prisma.Decimal(dto.price) : variant.price;
     const priceTiers = validatePriceTiers(price, dto.priceTiers ?? variant.priceTiers);
-    return this.prisma.productVariant.update({
+    const updatedVariant = await this.prisma.productVariant.update({
       where: { id: variantId },
       data: {
         size: dto.size ?? variant.size,
@@ -465,6 +485,32 @@ export class ProductsService {
         priceTiers,
       },
     });
+    if (dto.stockQty !== undefined && dto.stockQty !== variant.stockQty) {
+      const threshold = product.shop?.lowStockThreshold ?? 5;
+      if (variant.stockQty > 0 && updatedVariant.stockQty === 0) {
+        await notifyShopMembers(this.prisma, product.shopId, PERMISSIONS.products.change_product, {
+          type: 'PRODUCT_OUT_OF_STOCK',
+          title: 'Rupture de stock',
+          message: `La variante du produit « ${product.name} » est en rupture de stock.`,
+          link: '/products',
+        });
+      } else if (variant.stockQty === 0 && updatedVariant.stockQty > 0) {
+        await notifyShopMembers(this.prisma, product.shopId, PERMISSIONS.products.change_product, {
+          type: 'PRODUCT_BACK_IN_STOCK',
+          title: 'Stock réapprovisionné',
+          message: `La variante du produit « ${product.name} » est de nouveau disponible.`,
+          link: '/products',
+        });
+      } else if (variant.stockQty > threshold && updatedVariant.stockQty > 0 && updatedVariant.stockQty <= threshold) {
+        await notifyShopMembers(this.prisma, product.shopId, PERMISSIONS.products.change_product, {
+          type: 'PRODUCT_LOW_STOCK',
+          title: 'Stock faible',
+          message: `Le stock de la variante du produit « ${product.name} » a atteint le seuil d’alerte (${threshold}).`,
+          link: '/products',
+        });
+      }
+    }
+    return updatedVariant;
   }
 
   async deleteVariant(user: RequestUser, productId: string, variantId: string) {

@@ -1,16 +1,22 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import { API_BASE, apiRequest, jsonOptions, uploadImages } from './services/api';
+import { MfaRecoveryPanel, MfaSetupFields } from './components/settings/MfaEnrollmentPanel';
 import AnalyticsModule from './components/analytics/AnalyticsModule';
 import SettingsModule from './components/settings/SettingsModule';
+import MerchantSettingsModule from './components/settings/MerchantSettingsModule';
 import DriversModule from './components/drivers/DriversModule';
 import OrdersModule from './components/orders/OrdersModule';
+import DeliveryOperationsModule from './components/deliveries/DeliveryOperationsModule';
 import FinanceModule from './components/finance/FinanceModule';
+import PromotionsModule from './components/promotions/PromotionsModule';
 import PaymentsModule from './components/payments/PaymentsModule';
+import CashCollectionsModule from './components/cash-collections/CashCollectionsModule';
 import UsersModule from './components/users/UsersModule';
 import UsersDetails from './components/users/UserDetails';
 import ModularUserForm from './components/users/UserForm';
 import MerchantsModule from './components/merchants/MerchantsModule';
 import CustomersModule from './components/customers/CustomersModule';
+import ClaimsModule from './components/claims/ClaimsModule';
 import NotificationsBell from './components/notifications/NotificationsBell';
 import MerchantDetails from './components/merchants/MerchantDetails';
 import MerchantDocumentsPanel from './components/merchants/MerchantDocumentsPanel';
@@ -38,11 +44,15 @@ type Section =
   | 'products'
   | 'members'
   | 'orders'
+  | 'deliveries'
   | 'users'
   | 'customers'
+  | 'claims'
   | 'drivers'
   | 'finance'
+  | 'promotions'
   | 'payments'
+  | 'cash-collections'
   | 'payment-settings'
   | 'profile'
   | 'settings';
@@ -99,6 +109,21 @@ function App() {
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [login, setLogin] = useState({ identifier: '', password: '' });
+  const [authMode, setAuthMode] = useState<'login' | 'forgot' | 'reset' | 'mfa-verify' | 'mfa-setup' | 'mfa-recovery'>(() =>
+    new URLSearchParams(window.location.search).has('resetToken') ? 'reset' : 'login',
+  );
+  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('resetToken') ?? '');
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaSecret, setMfaSecret] = useState('');
+  const [mfaOtpauthUrl, setMfaOtpauthUrl] = useState('');
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[]>([]);
+  const [mfaAccessToken, setMfaAccessToken] = useState('');
   const [shops, setShops] = useState<Shop[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -113,6 +138,7 @@ function App() {
   const [members, setMembers] = useState<Member[]>([]);
   const [selectedShopId, setSelectedShopId] = useState('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [logoutSubmitting, setLogoutSubmitting] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
 
   const showError = (reason: unknown) => {
@@ -142,32 +168,56 @@ function App() {
   }, []);
 
   const loadData = useCallback(async () => {
+    if (!currentUser) return;
+
+    const canViewShops = currentUser.permissions.includes('shops.view_shop');
+    const canViewProducts = currentUser.permissions.includes('products.view_product');
+    const canViewOrders = currentUser.permissions.includes('orders.view_order');
+
+    // Ne demander que les ressources autorisées pour éviter les 403
+    // sur les comptes spécialisés (ex. Finance) et ne pas élargir leurs droits.
     setWorking(true);
     try {
       const [shopResult, productResult, orderResult, categoryResult] = await Promise.allSettled([
-        apiRequest<Paginated<Shop>>('/shops?onlyPublished=false&limit=100'),
-        apiRequest<Paginated<Product>>('/products/merchant?limit=100'),
-        apiRequest<Paginated<Order>>('/orders?limit=100'),
+        canViewShops
+          ? apiRequest<Paginated<Shop>>('/shops?onlyPublished=false&limit=100')
+          : Promise.resolve(null),
+        canViewProducts
+          ? apiRequest<Paginated<Product>>('/products/merchant?limit=100')
+          : Promise.resolve(null),
+        canViewOrders
+          ? apiRequest<Paginated<Order>>('/orders?limit=100')
+          : Promise.resolve(null),
         apiRequest<Category[]>('/categories'),
       ]);
       const failures: string[] = [];
-      if (shopResult.status === 'fulfilled') {
-        setShops(shopResult.value.items);
-        setSelectedShopId((current) => current || shopResult.value.items[0]?.id || '');
+
+      if (!canViewShops) {
+        setShops([]);
+        setSelectedShopId('');
+      } else if (shopResult.status === 'fulfilled' && shopResult.value) {
+        const availableShops = shopResult.value.items;
+        setShops(availableShops);
+        setSelectedShopId((current) => current || availableShops[0]?.id || '');
       } else {
         setShops([]);
-        failures.push(`Boutiques : ${shopResult.reason instanceof Error ? shopResult.reason.message : 'chargement impossible'}`);
+        failures.push(`Boutiques : ${shopResult.status === 'rejected' && shopResult.reason instanceof Error ? shopResult.reason.message : 'chargement impossible'}`);
       }
-      if (productResult.status === 'fulfilled') setProducts(productResult.value.items);
+
+      if (!canViewProducts) setProducts([]);
+      else if (productResult.status === 'fulfilled' && productResult.value) setProducts(productResult.value.items);
       else {
         setProducts([]);
-        failures.push(`Produits : ${productResult.reason instanceof Error ? productResult.reason.message : 'chargement impossible'}`);
+        failures.push(`Produits : ${productResult.status === 'rejected' && productResult.reason instanceof Error ? productResult.reason.message : 'chargement impossible'}`);
       }
-      if (orderResult.status === 'fulfilled') setOrders(orderResult.value.items);
+
+      if (!canViewOrders) setOrders([]);
+      else if (orderResult.status === 'fulfilled' && orderResult.value) setOrders(orderResult.value.items);
       else {
         setOrders([]);
-        failures.push(`Commandes : ${orderResult.reason instanceof Error ? orderResult.reason.message : 'chargement impossible'}`);
+        failures.push(`Commandes : ${orderResult.status === 'rejected' && orderResult.reason instanceof Error ? orderResult.reason.message : 'chargement impossible'}`);
       }
+
       if (categoryResult.status === 'fulfilled') setCategories(categoryResult.value);
       else {
         setCategories([]);
@@ -214,8 +264,61 @@ function App() {
     }
   }, [selectedShopId]);
 
+  const handleLogout = async () => {
+    if (logoutSubmitting) return;
+    setLogoutSubmitting(true);
+    let logoutError = '';
+    try {
+      if (localStorage.getItem('suguba-admin-token')) {
+        await apiRequest<{ message: string }>('/auth/logout', jsonOptions('POST'));
+      }
+    } catch (reason) {
+      logoutError = reason instanceof Error
+        ? `La session locale a été fermée, mais la révocation serveur a échoué : ${reason.message}`
+        : 'La session locale a été fermée, mais la révocation serveur a échoué.';
+    } finally {
+      localStorage.removeItem('suguba-admin-token');
+      setCurrentUser(null);
+      setProfile(null);
+      setSection('dashboard');
+      setAuthMode('login');
+      setModal(null);
+      setMfaToken('');
+      setMfaCode('');
+      setMfaSecret('');
+      setMfaOtpauthUrl('');
+      setMfaRecoveryCodes([]);
+      setMfaAccessToken('');
+      setLogin((current) => ({ ...current, password: '' }));
+      setError(logoutError);
+      setLogoutSubmitting(false);
+    }
+  };
+
   useEffect(() => {
-    void loadProfile(localStorage.getItem('suguba-admin-token'));
+    const onUnauthorized = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      setCurrentUser(null);
+      setProfile(null);
+      setSection('dashboard');
+      setAuthMode('login');
+      setModal(null);
+      setMfaToken('');
+      setMfaCode('');
+      setMfaSecret('');
+      setMfaOtpauthUrl('');
+      setMfaRecoveryCodes([]);
+      setMfaAccessToken('');
+      setError(detail || 'Session expirée. Reconnectez-vous.');
+    };
+    window.addEventListener('suguba:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('suguba:unauthorized', onUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    const hasResetToken = Boolean(new URLSearchParams(window.location.search).get('resetToken'));
+    if (hasResetToken) localStorage.removeItem('suguba-admin-token');
+    void loadProfile(hasResetToken ? null : localStorage.getItem('suguba-admin-token'));
   }, [loadProfile]);
 
   useEffect(() => {
@@ -235,19 +338,149 @@ function App() {
     setLoading(true);
     setError('');
     try {
-      const result = await apiRequest<{ access_token: string }>(
+      const result = await apiRequest<{
+        access_token?: string;
+        mfaRequired?: boolean;
+        mfaSetupRequired?: boolean;
+        challengeToken?: string;
+        setupToken?: string;
+      }>(
         '/auth/login',
         jsonOptions('POST', {
           identifier: login.identifier.trim(),
           password: login.password,
         }),
       );
-      localStorage.setItem('suguba-admin-token', result.access_token);
-      await loadProfile(result.access_token);
+      if (result.access_token) {
+        localStorage.setItem('suguba-admin-token', result.access_token);
+        await loadProfile(result.access_token);
+      } else if (result.mfaRequired && result.challengeToken) {
+        setMfaToken(result.challengeToken);
+        setMfaCode('');
+        setAuthMode('mfa-verify');
+        setLoading(false);
+      } else if (result.mfaSetupRequired && result.setupToken) {
+        setMfaToken(result.setupToken);
+        const setup = await apiRequest<{ secret: string; otpauthUrl: string }>(
+          '/auth/mfa/setup',
+          jsonOptions('POST', { setupToken: result.setupToken }),
+        );
+        setMfaSecret(setup.secret);
+        setMfaOtpauthUrl(setup.otpauthUrl);
+        setMfaCode('');
+        setAuthMode('mfa-setup');
+        setLoading(false);
+      } else {
+        throw new Error('Réponse d’authentification inattendue.');
+      }
     } catch (reason) {
       showError(reason);
       setLoading(false);
     }
+  };
+
+  const submitForgotPassword = async (event: FormEvent) => {
+    event.preventDefault();
+    setAuthSubmitting(true);
+    setError('');
+    setAuthNotice('');
+    try {
+      const result = await apiRequest<{ message: string }>(
+        '/auth/password/forgot',
+        jsonOptions('POST', { email: recoveryEmail.trim() }),
+      );
+      setAuthNotice(result.message);
+    } catch (reason) {
+      showError(reason);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const submitResetPassword = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setAuthNotice('');
+    if (!resetToken) {
+      setError('Le lien de réinitialisation est incomplet. Demandez un nouveau lien.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('Les deux mots de passe ne correspondent pas.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      const result = await apiRequest<{ message: string }>(
+        '/auth/password/reset',
+        jsonOptions('POST', { token: resetToken, password: newPassword }),
+      );
+      setAuthNotice(result.message);
+      setAuthMode('login');
+      setLogin((current) => ({ ...current, password: '' }));
+      setNewPassword('');
+      setConfirmNewPassword('');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch (reason) {
+      showError(reason);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const submitMfaVerification = async (event: FormEvent) => {
+    event.preventDefault();
+    setAuthSubmitting(true);
+    setError('');
+    try {
+      const result = await apiRequest<{ access_token: string }>(
+        '/auth/mfa/verify',
+        jsonOptions('POST', { challengeToken: mfaToken, code: mfaCode.trim() }),
+      );
+      localStorage.setItem('suguba-admin-token', result.access_token);
+      setAuthMode('login');
+      setMfaToken('');
+      setMfaCode('');
+      await loadProfile(result.access_token);
+    } catch (reason) {
+      showError(reason);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const submitMfaSetup = async (event: FormEvent) => {
+    event.preventDefault();
+    setAuthSubmitting(true);
+    setError('');
+    try {
+      const result = await apiRequest<{ access_token: string; recoveryCodes: string[] }>(
+        '/auth/mfa/enable',
+        jsonOptions('POST', { setupToken: mfaToken, code: mfaCode.trim() }),
+      );
+      setMfaAccessToken(result.access_token);
+      setMfaRecoveryCodes(result.recoveryCodes);
+      setAuthMode('mfa-recovery');
+      setMfaCode('');
+    } catch (reason) {
+      showError(reason);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const finishMfaSetup = async () => {
+    if (!mfaAccessToken) return;
+    const token = mfaAccessToken;
+    localStorage.setItem('suguba-admin-token', token);
+    setAuthMode('login');
+    setMfaToken('');
+    setMfaCode('');
+    setMfaSecret('');
+    setMfaOtpauthUrl('');
+    setMfaAccessToken('');
+    setMfaRecoveryCodes([]);
+    await loadProfile(token);
   };
 
   const refresh = async (message: string) => {
@@ -342,14 +575,22 @@ function App() {
     });
   };
 
-  const openCategoryForm = (category?: Category) => {
+  const openCategoryForm = (
+    category?: Category,
+    mode: 'parent' | 'child' | 'edit' = category ? 'edit' : 'parent',
+  ) => {
     setModal({
       kind: 'form',
-      title: category ? 'Modifier la catégorie' : 'Ajouter une catégorie',
+      title: category
+        ? 'Modifier la catégorie'
+        : mode === 'parent'
+          ? 'Ajouter une catégorie principale'
+          : 'Ajouter une sous-catégorie',
       content: (
         <CategoryForm
           category={category}
           categories={categories}
+          mode={mode}
           onCancel={() => setModal(null)}
           onSubmit={(payload) =>
             void mutate(
@@ -468,11 +709,15 @@ function App() {
     { id: 'products', label: 'Produits', icon: '◇' },
     { id: 'members', label: 'Agents & permissions', icon: '♙' },
     { id: 'orders', label: 'Commandes', icon: '▱' },
+    ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('orders.view_order') ? [{ id: 'deliveries' as const, label: 'Livraisons', icon: '➜' }] : []),
+    ...(currentUser?.role === 'ADMIN' || currentUser?.role === 'MERCHANT' ? [{ id: 'promotions' as const, label: 'Promotions', icon: '%' }] : []),
     ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') ? [{ id: 'users' as const, label: 'Utilisateurs', icon: '♧' }] : []),
     ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') ? [{ id: 'customers' as const, label: 'Clients', icon: '♙' }] : []),
+    ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('claims.view_claim') ? [{ id: 'claims' as const, label: 'Réclamations', icon: '◎' }] : []),
     ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') ? [{ id: 'drivers' as const, label: 'Livreurs', icon: '➤' }] : []),
-    ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') ? [{ id: 'finance' as const, label: 'Finances', icon: '▥' }] : []),
+    ...(currentUser?.role === 'ADMIN' && currentUser.permissions.some((permission) => permission.startsWith('finance.')) ? [{ id: 'finance' as const, label: 'Finances', icon: '▥' }] : []),
     ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('payments.manage_instructions') ? [{ id: 'payments' as const, label: 'Transactions', icon: '◈' }] : []),
+    ...(currentUser?.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') ? [{ id: 'cash-collections' as const, label: 'Encaissements COD', icon: '▣' }] : []),
 
   ];
 
@@ -481,32 +726,115 @@ function App() {
   }
 
   if (!currentUser) {
+    const submitAuth = authMode === 'login'
+      ? submitLogin
+      : authMode === 'forgot'
+        ? submitForgotPassword
+        : authMode === 'reset'
+          ? submitResetPassword
+          : authMode === 'mfa-verify'
+            ? submitMfaVerification
+            : submitMfaSetup;
     return (
       <div className="auth-shell">
-        <form className="auth-panel auth-form" onSubmit={submitLogin}>
+        <form className="auth-panel auth-form" onSubmit={authMode === 'mfa-recovery' ? (event) => event.preventDefault() : submitAuth}>
           <Brand />
-          <h2>Connexion administration</h2>
-          <label>
-            Pseudo ou adresse e-mail
-            <input
-              autoFocus
-              autoComplete="username"
-              value={login.identifier}
-              onChange={(event) => setLogin({ ...login, identifier: event.target.value })}
-              required
+          <h2>{authMode === 'login' ? 'Connexion administration' : authMode === 'forgot' ? 'Mot de passe oublié' : authMode === 'reset' ? 'Créer un nouveau mot de passe' : authMode === 'mfa-verify' ? 'Vérification de sécurité' : authMode === 'mfa-setup' ? 'Activer la double authentification' : 'Codes de récupération'}</h2>
+          {authMode === 'login' && (
+            <>
+              <label>
+                Pseudo ou adresse e-mail
+                <input
+                  autoFocus
+                  autoComplete="username"
+                  value={login.identifier}
+                  onChange={(event) => setLogin({ ...login, identifier: event.target.value })}
+                  required
+                />
+              </label>
+              <label>
+                Mot de passe
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={login.password}
+                  onChange={(event) => setLogin({ ...login, password: event.target.value })}
+                  required
+                />
+              </label>
+            </>
+          )}
+          {authMode === 'forgot' && (
+            <>
+              <p className="helper-text">Saisissez l’adresse e-mail associée à votre compte. Si elle correspond à un compte actif, vous recevrez un lien valable 30 minutes.</p>
+              <label>
+                Adresse e-mail
+                <input type="email" autoComplete="email" maxLength={254} value={recoveryEmail} onChange={(event) => setRecoveryEmail(event.target.value)} required />
+              </label>
+            </>
+          )}
+          {authMode === 'reset' && (
+            <>
+              <p className="helper-text">Choisissez un mot de passe de 8 caractères minimum. Le lien ne peut être utilisé qu’une seule fois.</p>
+              {!resetToken && <div className="error-box">Le lien est incomplet. Demandez une nouvelle réinitialisation.</div>}
+              <label>
+                Nouveau mot de passe
+                <input type="password" autoComplete="new-password" minLength={8} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required disabled={!resetToken} />
+              </label>
+              <label>
+                Confirmer le mot de passe
+                <input type="password" autoComplete="new-password" minLength={8} maxLength={128} value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} required disabled={!resetToken} />
+              </label>
+            </>
+          )}
+          {authMode === 'mfa-verify' && (
+            <>
+              <p className="helper-text">Ouvrez votre application d’authentification et saisissez le code à 6 chiffres. Vous pouvez aussi utiliser un code de récupération à usage unique.</p>
+              <label>
+                Code d’authentification ou de récupération
+                <input inputMode="text" autoComplete="one-time-code" maxLength={20} value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} required autoFocus />
+              </label>
+            </>
+          )}
+          {authMode === 'mfa-setup' && (
+            <MfaSetupFields
+              secret={mfaSecret}
+              otpauthUrl={mfaOtpauthUrl}
+              code={mfaCode}
+              onCodeChange={setMfaCode}
             />
-          </label>
-          <label>
-            Mot de passe
-            <input
-              type="password"
-              value={login.password}
-              onChange={(event) => setLogin({ ...login, password: event.target.value })}
-              required
+          )}
+          {authMode === 'mfa-recovery' && (
+            <MfaRecoveryPanel
+              recoveryCodes={mfaRecoveryCodes}
+              onContinue={() => void finishMfaSetup()}
             />
-          </label>
-          {error && <div className="error-box">{error}</div>}
-          <button className="primary-btn">Se connecter</button>
+          )}
+          {authNotice && <div className="success-box" role="status">{authNotice}</div>}
+          {error && <div className="error-box" role="alert">{error}</div>}
+          {authMode !== 'mfa-recovery' && (
+            <button className="primary-btn" disabled={authSubmitting || (authMode === 'reset' && !resetToken) || ((authMode === 'mfa-verify' || authMode === 'mfa-setup') && !mfaCode.trim())}>
+              {authSubmitting ? 'Veuillez patienter…' : authMode === 'login' ? 'Se connecter' : authMode === 'forgot' ? 'Envoyer le lien' : authMode === 'reset' ? 'Modifier le mot de passe' : authMode === 'mfa-verify' ? 'Vérifier le code' : 'Activer la MFA'}
+            </button>
+          )}
+          {authMode === 'login' ? (
+            <button type="button" className="ghost-btn" onClick={() => {
+              setRecoveryEmail(login.identifier.includes('@') ? login.identifier.trim() : '');
+              setAuthNotice('');
+              setError('');
+              setAuthMode('forgot');
+            }}>Mot de passe oublié ?</button>
+          ) : authMode !== 'mfa-recovery' ? (
+            <button type="button" className="ghost-btn" onClick={() => {
+              setAuthMode('login');
+              setAuthNotice('');
+              setError('');
+              setMfaToken('');
+              setMfaCode('');
+              setMfaSecret('');
+              setMfaOtpauthUrl('');
+            }}>Retour à la connexion</button>
+          ) : null}
         </form>
       </div>
     );
@@ -515,11 +843,14 @@ function App() {
   return (
     <div className="admin-shell">
       <aside className={`sidebar ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-        <div className="sidebar-heading"><Brand /><button type="button" className="sidebar-toggle" aria-label={sidebarCollapsed ? 'Développer le menu' : 'Réduire le menu'} onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? '☰' : '‹'}</button></div>
-        <nav className="nav-links" aria-label="Navigation administration">
+        <div className="sidebar-heading"><Brand /><button type="button" className="sidebar-toggle" aria-label={sidebarCollapsed ? 'Développer le menu' : 'Réduire le menu'} aria-expanded={!sidebarCollapsed} aria-controls="admin-primary-navigation" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? '☰' : '‹'}</button></div>
+        <nav id="admin-primary-navigation" className="nav-links" aria-label="Navigation administration">
           {navItems.map((item) => (
             <button
+              type="button"
               key={item.id}
+              title={sidebarCollapsed ? item.label : undefined}
+              aria-current={section === item.id ? 'page' : undefined}
               className={section === item.id ? 'nav-item active' : 'nav-item'}
               onClick={() => {
                 setSection(item.id);
@@ -536,7 +867,7 @@ function App() {
             <span className="account-meta"><strong>{currentUser.name}</strong><small>{currentUser.role}</small></span>
           </button>
           <button type="button" className={`account-link ${section === 'settings' ? 'active' : ''}`} onClick={() => setSection('settings')}><span className="nav-icon">⚙</span><span className="nav-label">Paramètres</span></button>
-          <button type="button" className="account-link logout-btn" onClick={() => { localStorage.removeItem('suguba-admin-token'); setCurrentUser(null); setProfile(null); setSection('dashboard'); }}><span className="nav-icon">↪</span><span className="nav-label">Déconnexion</span></button>
+          <button type="button" className="account-link logout-btn" onClick={() => void handleLogout()} disabled={logoutSubmitting} aria-busy={logoutSubmitting}><span className="nav-icon">↪</span><span className="nav-label">{logoutSubmitting ? 'Déconnexion…' : 'Déconnexion'}</span></button>
         </div>
       </aside>
 
@@ -558,7 +889,7 @@ function App() {
             </label>
           )}
           <div className="topbar-actions">
-            {currentUser.role === 'ADMIN' && <NotificationsBell onNavigate={(target) => { setSection(target as Section); setSearch(''); }} />}
+            {(currentUser.role === 'ADMIN' || currentUser.role === 'MERCHANT') && <NotificationsBell onNavigate={(target) => { setSection(target as Section); setSearch(''); }} />}
             <button className="ghost-btn" onClick={() => { void loadData(); if (section === 'users') void loadUsers(); setDashboardRefresh((value) => value + 1); }} disabled={working}>
             {working ? 'Actualisation…' : 'Actualiser'}
             </button>
@@ -572,6 +903,7 @@ function App() {
           <DriversModule
             search={search}
             canManageAvailability={currentUser?.permissions.includes('users.manage_user_status') ?? false}
+            canViewDriverLocations={currentUser?.role === 'ADMIN' && currentUser.permissions.includes('users.view_user')}
           />
         )}
 
@@ -604,6 +936,7 @@ function App() {
                 ownerName={users.find((user) => user.id === shop.userId)?.name ?? shop.userId}
                 products={products.filter((product) => product.shopId === shop.id)}
                 canReviewDocuments={currentUser.permissions.includes('shops.verify_shop')}
+                onTestEmail={() => apiRequest(`/shops/${shop.id}/test-email`, jsonOptions('POST', {}))}
                 onApproval={() => setModal({ kind: 'form', title: `Validation : ${shop.name}`, content: (
                   <MerchantApprovalDialog
                     open
@@ -761,14 +1094,28 @@ function App() {
             <PanelHeader
               label="Organisation du catalogue"
               title={`${categories.length} catégories`}
-              action={<button className="primary-btn" onClick={() => openCategoryForm()}>Ajouter</button>}
+              action={
+                <div className="panel-actions">
+                  <button className="ghost-btn" onClick={() => openCategoryForm(undefined, 'child')}>
+                    Ajouter une sous-catégorie
+                  </button>
+                  <button className="primary-btn" onClick={() => openCategoryForm(undefined, 'parent')}>
+                    Ajouter une catégorie principale
+                  </button>
+                </div>
+              }
             />
             <DataTable
               columns={['Catégorie', 'Parent', 'Produits', 'Sous-catégories', 'Actions']}
-              empty="Aucune catégorie."
-              rows={filtered(categories, (category) => `${category.name} ${category.slug}`).map((category) => [
-                <EntityTitle key="name" title={category.name} subtitle={category.slug} />,
-                category.parent?.name ?? 'Racine',
+              empty="Aucune catégorie. Commencez par ajouter une catégorie principale."
+              rows={filtered(categories, (category) => `${category.name} ${category.slug} ${category.parent?.name ?? ''}`).map((category) => [
+                <div key="name" className="category-tree-cell" style={{ paddingLeft: category.parent ? 22 : 0 }}>
+                  <EntityTitle
+                    title={category.parent ? `↳ ${category.name}` : category.name}
+                    subtitle={category.slug}
+                  />
+                </div>,
+                category.parent?.name ?? 'Catégorie principale',
                 category._count?.products ?? 0,
                 category._count?.children ?? 0,
                 <RowActions
@@ -824,6 +1171,10 @@ function App() {
           </section>
         )}
 
+        {section === 'deliveries' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('orders.view_order') && (
+          <DeliveryOperationsModule search={search} canViewDriverLocations={currentUser.permissions.includes('users.view_user')} canAssignDrivers={currentUser.role === 'ADMIN' && currentUser.permissions.includes('orders.assign_driver') && currentUser.permissions.includes('users.view_user')} onOpenDrivers={() => { setSection('drivers'); setSearch(''); }} />
+        )}
+
         {section === 'orders' && (
           <OrdersModule
             search={search}
@@ -833,12 +1184,24 @@ function App() {
           />
         )}
 
-        {section === 'finance' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') && (
+        {section === 'promotions' && (currentUser.role === 'ADMIN' || currentUser.role === 'MERCHANT') && (
+          <PromotionsModule />
+        )}
+
+        {section === 'finance' && currentUser.role === 'ADMIN' && currentUser.permissions.some((permission) => permission.startsWith('finance.')) && (
           <FinanceModule />
+        )}
+
+        {section === 'claims' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('claims.view_claim') && (
+          <ClaimsModule search={search} canManage={currentUser.permissions.includes('claims.manage_claim')} canAssign={currentUser.permissions.includes('claims.manage_claim') && currentUser.permissions.includes('users.view_user')} />
         )}
 
         {section === 'payments' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('payments.manage_instructions') && (
           <PaymentsModule search={search} />
+        )}
+
+        {section === 'cash-collections' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') && (
+          <CashCollectionsModule />
         )}
 
         {section === 'payment-settings' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('payments.manage_instructions') && (
@@ -847,15 +1210,12 @@ function App() {
 
         {section === 'profile' && <ProfilePanel user={currentUser} profile={profile} />}
 
-        {section === 'settings' && currentUser.role === 'ADMIN' && <SettingsModule user={currentUser} onLogout={() => {
-          localStorage.removeItem('suguba-admin-token');
-          setCurrentUser(null);
-          setProfile(null);
-          setSection('dashboard');
-        }} />}
+        {section === 'settings' && currentUser.role === 'ADMIN' && <SettingsModule user={currentUser} onLogout={handleLogout} />}
+
+        {section === 'settings' && currentUser.role === 'MERCHANT' && <MerchantSettingsModule user={currentUser} shop={shops.find((item) => item.userId === currentUser.id) ?? shops[0]} onLogout={handleLogout} />}
 
         {section === 'customers' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') && (
-          <CustomersModule search={search} />
+          <CustomersModule search={search} canManageClaims={currentUser.permissions.includes('claims.manage_claim')} canAssignClaims={currentUser.permissions.includes('claims.manage_claim') && currentUser.permissions.includes('users.view_user')} />
         )}
 
         {section === 'users' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('users.view_user') && (
@@ -866,8 +1226,13 @@ function App() {
             role={userRoleFilter}
             status={userStatusFilter}
             search={search}
+            currentUserId={currentUser.id}
+            isSuperAdmin={currentUser.isSuperAdmin}
             canCreate={currentUser.isSuperAdmin}
             canManage={currentUser.isSuperAdmin}
+            canManageStatus={currentUser.isSuperAdmin || currentUser.permissions.includes('users.manage_user_status')}
+            canManagePermissions={currentUser.isSuperAdmin || currentUser.permissions.includes('users.manage_permissions')}
+            onManagePermissions={(user) => void openUserPermissions(user)}
             onRoleChange={(value) => { setUserRoleFilter(value); setUserPage(1); }}
             onStatusChange={(value) => { setUserStatusFilter(value); setUserPage(1); }}
             onView={(user) => {
@@ -1109,8 +1474,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function FormActions({ onCancel }: { onCancel: () => void }) {
-  return <div className="form-actions"><button type="button" className="ghost-btn" onClick={onCancel}>Annuler</button><button className="primary-btn">Enregistrer</button></div>;
+function FormActions({ onCancel, disabled = false, label = 'Enregistrer' }: { onCancel: () => void; disabled?: boolean; label?: string }) {
+  return <div className="form-actions"><button type="button" className="ghost-btn" onClick={onCancel}>Annuler</button><button className="primary-btn" disabled={disabled}>{label}</button></div>;
 }
 
 function ShopForm({ shop, merchants, canReview = false, onSubmit, onCancel }: {
@@ -1118,6 +1483,7 @@ function ShopForm({ shop, merchants, canReview = false, onSubmit, onCancel }: {
 }) {
   const [form, setForm] = useState({
     ownerId: shop?.userId ?? merchants[0]?.id ?? '',
+    email: shop?.email ?? merchants.find((merchant) => merchant.id === (shop?.userId ?? merchants[0]?.id))?.email ?? '',
     name: shop?.name ?? '',
     slug: shop?.slug ?? '',
     region: shop?.region ?? '',
@@ -1130,39 +1496,168 @@ function ShopForm({ shop, merchants, canReview = false, onSubmit, onCancel }: {
     merchantCode: shop?.merchantCode ?? '',
     merchantCodeProvider: shop?.merchantCodeProvider ?? '',
   });
+  const [bannerUrls, setBannerUrls] = useState<string[]>(shop?.bannerUrls?.length ? shop.bannerUrls : shop?.bannerUrl ? [shop.bannerUrl] : []);
+  const [bannerFiles, setBannerFiles] = useState<File[]>([]);
+  const [uploadingBanners, setUploadingBanners] = useState(false);
+  const [bannerError, setBannerError] = useState('');
+  const defaultWeeklyHours = {
+    monday: { closed: false, intervals: [{ open: '08:00', close: '18:00' }] },
+    tuesday: { closed: false, intervals: [{ open: '08:00', close: '18:00' }] },
+    wednesday: { closed: false, intervals: [{ open: '08:00', close: '18:00' }] },
+    thursday: { closed: false, intervals: [{ open: '08:00', close: '18:00' }] },
+    friday: { closed: false, intervals: [{ open: '08:00', close: '18:00' }] },
+    saturday: { closed: false, intervals: [{ open: '08:00', close: '14:00' }] },
+    sunday: { closed: true, intervals: [] },
+  };
+  const [weeklyHours, setWeeklyHours] = useState<NonNullable<Shop['weeklyHours']>>(shop?.weeklyHours ?? defaultWeeklyHours);
+  const days = [
+    ['monday', 'Lundi'], ['tuesday', 'Mardi'], ['wednesday', 'Mercredi'],
+    ['thursday', 'Jeudi'], ['friday', 'Vendredi'], ['saturday', 'Samedi'], ['sunday', 'Dimanche'],
+  ] as const;
   const update = (key: keyof typeof form, value: string | boolean) => setForm((current) => ({ ...current, [key]: value }));
+  const submit = async () => {
+    setBannerError('');
+    setUploadingBanners(true);
+    try {
+      const uploaded = await uploadImages(bannerFiles.slice(0, Math.max(0, 10 - bannerUrls.length)));
+      const nextBannerUrls = [...bannerUrls, ...uploaded.map((image) => image.url)].slice(0, 10);
+      const payload = {
+        ...form,
+        slug: form.slug.trim() || undefined,
+        merchantCode: form.merchantCode.trim() || undefined,
+        merchantCodeProvider: form.merchantCodeProvider.trim() || undefined,
+        email: form.email.trim() || undefined,
+        bannerUrls: nextBannerUrls,
+        weeklyHours,
+      };
+    // La création ne doit jamais valider ou publier directement une boutique.
+    if (!shop) {
+      const creationPayload: Partial<typeof payload> = { ...payload };
+      delete creationPayload.isVerified;
+      delete creationPayload.isPublished;
+      onSubmit(creationPayload);
+      return;
+    }
+    // Le propriétaire n'est sélectionnable qu'à la création.
+    // Ne pas envoyer ownerId lors d'une simple modification de la boutique.
+    const updatePayload: Partial<typeof payload> = { ...payload };
+    delete updatePayload.ownerId;
+    // Un marchand peut modifier le profil de sa boutique, mais ne peut ni
+    // vérifier ni publier celle-ci. Ces champs ne doivent être envoyés
+    // que depuis le formulaire de modération administrateur.
+    if (!canReview) {
+      delete updatePayload.isVerified;
+      delete updatePayload.isPublished;
+    }
+    onSubmit(updatePayload);
+    } catch (error) {
+      setBannerError(error instanceof Error ? error.message : 'Impossible de téléverser les bannières.');
+    } finally {
+      setUploadingBanners(false);
+    }
+  };
   return (
-    <form className="crud-form" onSubmit={(event) => { event.preventDefault(); onSubmit(form); }}>
-      {!shop && <label>Propriétaire<select required value={form.ownerId} onChange={(e) => update('ownerId', e.target.value)}>{merchants.map((merchant) => <option key={merchant.id} value={merchant.id}>{merchant.name}</option>)}</select></label>}
+    <form className="crud-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      {!shop && <label>Propriétaire<select required value={form.ownerId} onChange={(e) => { const ownerId = e.target.value; setForm((current) => ({ ...current, ownerId, email: merchants.find((merchant) => merchant.id === ownerId)?.email ?? '' })); }}>{merchants.map((merchant) => <option key={merchant.id} value={merchant.id}>{merchant.name}</option>)}</select></label>}
       <label>Nom<input required minLength={2} value={form.name} onChange={(e) => update('name', e.target.value)} /></label>
       <label>Slug<input value={form.slug} onChange={(e) => update('slug', e.target.value)} placeholder="auto-généré" /></label>
-      <label>Région<input required value={form.region} onChange={(e) => update('region', e.target.value)} /></label>
-      <label>Quartier<input required value={form.neighborhood} onChange={(e) => update('neighborhood', e.target.value)} /></label>
-      <label>Téléphone<input required value={form.shopPhone} onChange={(e) => update('shopPhone', e.target.value)} /></label>
+      <label>Région<input required minLength={2} maxLength={100} value={form.region} onChange={(e) => update('region', e.target.value)} /></label>
+      <label>Quartier<input required minLength={2} maxLength={100} value={form.neighborhood} onChange={(e) => update('neighborhood', e.target.value)} /></label>
+      <label>Téléphone<input required minLength={8} maxLength={30} pattern="[0-9+()\\s-]+" title="Saisissez un numéro valide d’au moins 8 caractères." value={form.shopPhone} onChange={(e) => update('shopPhone', e.target.value)} /></label>
+      <label>Adresse e-mail<input type="email" maxLength={128} value={form.email} onChange={(e) => update('email', e.target.value)} placeholder="E-mail du propriétaire par défaut" /></label>
       <label>Type<select value={form.sellerType} onChange={(e) => update('sellerType', e.target.value)}><option>RETAIL_SHOP</option><option>WHOLESALER</option><option>INDIVIDUAL</option><option>MANUFACTURER</option></select></label>
       <label>Code marchand (si disponible)<input value={form.merchantCode} onChange={(e) => update('merchantCode', e.target.value)} placeholder="Code fourni par un opérateur ou organisme" /></label>
-      <label>Opérateur ou organisme émetteur<input value={form.merchantCodeProvider} onChange={(e) => update('merchantCodeProvider', e.target.value)} placeholder="Orange Money, Wave, Moov…" /></label>
+      <div className="form-wide">
+        <span className="field-label">Opérateur ou organisme émetteur</span>
+        <div className="checkbox-options">
+          {['Orange Money', 'Moov Money', 'Wave', 'Autre'].map((provider) => (
+            <label className="checkbox-field" key={provider}>
+              <input type="checkbox" checked={form.merchantCodeProvider === provider} onChange={(e) => update('merchantCodeProvider', e.target.checked ? provider : '')} />
+              {provider}
+            </label>
+          ))}
+        </div>
+      </div>
       <label className="form-wide">Description<textarea value={form.description} onChange={(e) => update('description', e.target.value)} /></label>
-      <label className="checkbox-field"><input type="checkbox" checked={form.isVerified} onChange={(e) => setForm((current) => ({ ...current, isVerified: e.target.checked, isPublished: e.target.checked ? current.isPublished : false }))} /> Vérifiée</label>
-      <label className="checkbox-field"><input type="checkbox" checked={form.isPublished} disabled={!form.isVerified} onChange={(e) => update('isPublished', e.target.checked)} /> Publiée</label>
-      {!form.isVerified && <p className="form-wide warning-box">La boutique doit être vérifiée avant de pouvoir être publiée.</p>}
+      <section className="form-wide">
+        <span className="field-label">Bannières de la boutique (10 maximum)</span>
+        <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => {
+          const selected = Array.from(event.target.files ?? []);
+          setBannerFiles((current) => [...current, ...selected].slice(0, Math.max(0, 10 - bannerUrls.length - current.length)));
+          event.currentTarget.value = '';
+        }} />
+        <div className="image-previews">
+          {bannerUrls.map((url, index) => <div className="image-preview" key={url + index}>
+            <img src={url} alt={`Bannière ${index + 1}`} />
+            <button type="button" onClick={() => setBannerUrls((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Retirer</button>
+          </div>)}
+          {bannerFiles.map((file, index) => <div className="image-preview" key={file.name + index}>
+            <span>{file.name}</span><button type="button" onClick={() => setBannerFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Retirer</button>
+          </div>)}
+        </div>
+        <small>Les images défileront automatiquement sur la fiche publique.</small>
+        {bannerError && <p className="error" role="alert">{bannerError}</p>}
+      </section>
+      <section className="form-wide">
+        <span className="field-label">Horaires d’ouverture hebdomadaires</span>
+        <div className="shop-weekly-hours-editor">
+          {days.map(([day, label]) => {
+            const value = weeklyHours[day] ?? { closed: true, intervals: [] };
+            const interval = value.intervals[0] ?? { open: '08:00', close: '18:00' };
+            return <div className="shop-hours-day" key={day}>
+              <strong>{label}</strong>
+              <label className="checkbox-field"><input type="checkbox" checked={value.closed} onChange={(event) => setWeeklyHours((current) => ({ ...current, [day]: { ...value, closed: event.target.checked, intervals: event.target.checked ? [] : [interval] } }))} /> Fermé</label>
+              {!value.closed && <>
+                <label>Ouverture<input type="time" value={interval.open} onChange={(event) => setWeeklyHours((current) => ({ ...current, [day]: { ...value, intervals: [{ ...interval, open: event.target.value }] } }))} /></label>
+                <label>Fermeture<input type="time" value={interval.close} onChange={(event) => setWeeklyHours((current) => ({ ...current, [day]: { ...value, intervals: [{ ...interval, close: event.target.value }] } }))} /></label>
+              </>}
+            </div>;
+          })}
+        </div>
+        <small>Fuseau horaire : Bamako (GMT).</small>
+      </section>
+      {shop && canReview && <>
+        <label className="checkbox-field"><input type="checkbox" checked={form.isVerified} onChange={(e) => setForm((current) => ({ ...current, isVerified: e.target.checked, isPublished: e.target.checked ? current.isPublished : false }))} /> Vérifiée</label>
+        <label className="checkbox-field"><input type="checkbox" checked={form.isPublished} disabled={!form.isVerified} onChange={(e) => update('isPublished', e.target.checked)} /> Publiée</label>
+        {!form.isVerified && <p className="form-wide warning-box">La boutique doit être vérifiée avant de pouvoir être publiée.</p>}
+      </>}
       {shop ? <MerchantDocumentsPanel shopId={shop.id} canReview={canReview} /> : <p className="form-wide">Enregistrez d’abord la boutique pour pouvoir joindre les justificatifs.</p>}
-      <FormActions onCancel={onCancel} />
+      <FormActions onCancel={onCancel} disabled={uploadingBanners} label={uploadingBanners ? 'Téléversement…' : 'Enregistrer'} />
     </form>
   );
 }
 
-function CategoryForm({ category, categories, onSubmit, onCancel }: {
+function CategoryForm({ category, categories, mode = 'edit', onSubmit, onCancel }: {
   category?: Category;
   categories: Category[];
+  mode?: 'parent' | 'child' | 'edit';
   onSubmit: (payload: Record<string, unknown>) => void;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState({
     name: category?.name ?? '',
     slug: category?.slug ?? '',
-    parentId: category?.parentId ?? '',
+    parentId: mode === 'parent' ? '' : category?.parentId ?? '',
   });
+  const isParent = mode === 'parent';
+  const requiresParent = mode === 'child';
+
+  // A category cannot be assigned to itself or to one of its descendants.
+  const excludedParentIds = new Set<string>();
+  if (category) {
+    excludedParentIds.add(category.id);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of categories) {
+        if (item.parentId && excludedParentIds.has(item.parentId) && !excludedParentIds.has(item.id)) {
+          excludedParentIds.add(item.id);
+          changed = true;
+        }
+      }
+    }
+  }
+  const availableParents = categories.filter((item) => !excludedParentIds.has(item.id));
   return (
     <form
       className="crud-form"
@@ -1171,27 +1666,37 @@ function CategoryForm({ category, categories, onSubmit, onCancel }: {
         onSubmit({
           name: form.name,
           slug: form.slug || undefined,
-          parentId: form.parentId || null,
+          parentId: isParent ? null : form.parentId || null,
         });
       }}
     >
       <label>
         Nom
-        <input required minLength={2} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+        <input required minLength={2} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder={isParent ? 'Ex. Électronique' : 'Ex. Téléphones'} />
       </label>
       <label>
         Slug
         <input value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value })} placeholder="auto-généré" />
       </label>
-      <label className="form-wide">
-        Catégorie parente
-        <select value={form.parentId} onChange={(event) => setForm({ ...form, parentId: event.target.value })}>
-          <option value="">Aucune</option>
-          {categories
-            .filter((item) => item.id !== category?.id)
-            .map((item) => <option key={item.id} value={item.id}>{item.parent ? `${item.parent.name} / ` : ''}{item.name}</option>)}
-        </select>
-      </label>
+      {isParent ? (
+        <div className="form-wide notice-box">
+          Cette catégorie sera créée à la racine du catalogue, sans catégorie parente.
+        </div>
+      ) : (
+        <label className="form-wide">
+          Catégorie parente
+          <select
+            required={requiresParent}
+            value={form.parentId}
+            onChange={(event) => setForm({ ...form, parentId: event.target.value })}
+          >
+            {!requiresParent && <option value="">Aucune (catégorie principale)</option>}
+            {availableParents
+              .map((item) => <option key={item.id} value={item.id}>{item.parent ? `${item.parent.name} / ` : ''}{item.name}</option>)}
+          </select>
+          {requiresParent && <small>Choisissez la catégorie dans laquelle cette sous-catégorie sera rangée.</small>}
+        </label>
+      )}
       <FormActions onCancel={onCancel} />
     </form>
   );
@@ -1218,6 +1723,8 @@ function ProductForm({ product, shops, categories, onSubmit, onCancel }: {
 }) {
   const variant = product?.variants[0];
   const [files, setFiles] = useState<File[]>([]);
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(Boolean(product?.slug));
+  const [validationError, setValidationError] = useState('');
   const [form, setForm] = useState({
     shopId: product?.shopId ?? shops[0]?.id ?? '',
     categoryId: product?.categoryId ?? '',
@@ -1232,12 +1739,24 @@ function ProductForm({ product, shops, categories, onSubmit, onCancel }: {
   const selectedShop = shops.find(
     (shop) => shop.id === (product?.shopId ?? form.shopId),
   );
+  const makeSlug = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   const submit = async () => {
+    const normalizedName = form.name.trim();
+    const finalSlug = (form.slug.trim() || makeSlug(normalizedName)).slice(0, 120);
+    if (normalizedName.length < 2) {
+      setValidationError('Le nom du produit doit contenir au moins 2 caractères (hors espaces).');
+      return;
+    }
+    if (finalSlug.length < 2) {
+      setValidationError('Le slug doit contenir au moins 2 caractères. Saisissez un nom de produit valide.');
+      return;
+    }
+    setValidationError('');
     const uploaded = product ? [] : await uploadImages(files);
     if (product) {
       onSubmit({
-        name: form.name,
-        slug: form.slug,
+        name: normalizedName,
+        slug: finalSlug,
         description: form.description,
         minOrderQty: Number(form.minOrderQty),
         isPublished: form.isPublished,
@@ -1245,9 +1764,13 @@ function ProductForm({ product, shops, categories, onSubmit, onCancel }: {
       });
     } else {
       onSubmit({
-        ...form,
+        shopId: form.shopId,
         categoryId: form.categoryId || undefined,
+        name: form.name.trim(),
+        slug: finalSlug,
+        description: form.description.trim(),
         minOrderQty: Number(form.minOrderQty),
+        isPublished: form.isPublished,
         variants: [{ price: Number(form.price), stockQty: Number(form.stockQty) }],
         images: uploaded.map((image, position) => ({ url: image.url, position })),
       });
@@ -1255,10 +1778,11 @@ function ProductForm({ product, shops, categories, onSubmit, onCancel }: {
   };
   return (
     <form className="crud-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      {validationError && <div className="form-wide error-box" role="alert">{validationError}</div>}
       {!product && <label>Boutique<select required value={form.shopId} onChange={(e) => setForm({ ...form, shopId: e.target.value })}>{shops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>}
-      <label>Nom<input required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+      <label>Nom<input required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value, ...(!slugManuallyEdited ? { slug: makeSlug(e.target.value) } : {}) })} /></label>
       <label>Catégorie<select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}><option value="">Non classé</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.parent ? `${category.parent.name} / ` : ''}{category.name}</option>)}</select></label>
-      <label>Slug<input required value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /></label>
+      <label>Slug<input value={form.slug} onChange={(e) => { setSlugManuallyEdited(true); setForm({ ...form, slug: e.target.value }); }} placeholder="Généré automatiquement depuis le nom" /></label>
       <label>Quantité minimale<input type="number" min={1} value={form.minOrderQty} onChange={(e) => setForm({ ...form, minOrderQty: Number(e.target.value) })} /></label>
       {!product && <><label>Prix<input type="number" min={1} required value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} /></label><label>Stock<input type="number" min={0} required value={form.stockQty} onChange={(e) => setForm({ ...form, stockQty: Number(e.target.value) })} /></label></>}
       <label className="form-wide">Description<textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
@@ -1301,7 +1825,7 @@ function UserForm({ user, canManageRole = true, canManageStatus = true, onSubmit
       <label>Nom<input required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
       <label>Pseudo<input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
       <label>Adresse e-mail<input type="email" maxLength={254} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-      <label>Téléphone<input required={!user || Boolean(user.phone)} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
+      <label>Téléphone<input required={!user || Boolean(user.phone)} minLength={6} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
       <label>Rôle<select value={form.role} disabled={Boolean(user) && !canManageRole} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>{ROLES.map((role) => <option key={role}>{role}</option>)}</select>{Boolean(user) && !canManageRole && <small>Seul le superadmin peut modifier le rôle.</small>}</label>
       <label>Statut<select value={form.status} disabled={Boolean(user) && !canManageStatus} onChange={(e) => setForm({ ...form, status: e.target.value as UserStatus })}>{USER_STATUSES.map((status) => <option key={status}>{status}</option>)}</select>{Boolean(user) && !canManageStatus && <small>Permission de gestion du statut requise.</small>}</label>
       <label>{user ? 'Nouveau mot de passe (optionnel)' : 'Mot de passe'}<input type="password" required={!user} minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>

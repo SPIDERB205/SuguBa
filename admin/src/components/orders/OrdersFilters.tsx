@@ -1,1 +1,20 @@
-import {orderStatuses,orderStatusLabels} from './types/orders.types';export default function OrdersFilters({status,onStatusChange,page,pages}:{status:string;onStatusChange:(v:string)=>void;page:number;pages:number}){return <div className="user-filters"><label>Statut<select value={status} onChange={e=>onStatusChange(e.target.value)}><option value="">Tous</option>{orderStatuses.map(v=><option key={v} value={v}>{orderStatusLabels[v]}</option>)}</select></label><span className="filter-result">Page {page} / {pages}</span></div>}
+import { orderStatuses, orderStatusLabels } from './types/orders.types';
+
+export default function OrdersFilters({ status, onStatusChange, page, pages }: {
+  status: string;
+  onStatusChange: (value: string) => void;
+  page: number;
+  pages: number;
+}) {
+  return (
+    <div className="user-filters orders-filters">
+      <label htmlFor="orders-status-filter">Statut de la commande
+        <select id="orders-status-filter" value={status} onChange={(event) => onStatusChange(event.target.value)}>
+          <option value="">Tous les statuts</option>
+          {orderStatuses.map((value) => <option key={value} value={value}>{orderStatusLabels[value]}</option>)}
+        </select>
+      </label>
+      <span className="filter-result" aria-live="polite">Page {page} / {pages}</span>
+    </div>
+  );
+}

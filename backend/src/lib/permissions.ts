@@ -45,6 +45,32 @@ export const PERMISSIONS = {
   users: {
     view_user: 'users.view_user',
     manage_user_status: 'users.manage_user_status',
+    manage_permissions: 'users.manage_permissions',
+  },
+  finance: {
+    payments_view: 'finance.payments.view',
+    payments_manage: 'finance.payments.manage',
+    reconciliation_view: 'finance.reconciliation.view',
+    reconciliation_import: 'finance.reconciliation.import',
+    reconciliation_resolve: 'finance.reconciliation.resolve',
+    expenses_view: 'finance.expenses.view',
+    expenses_create: 'finance.expenses.create',
+    expenses_submit: 'finance.expenses.submit',
+    expenses_approve: 'finance.expenses.approve',
+    expenses_reject: 'finance.expenses.reject',
+    expenses_pay: 'finance.expenses.pay',
+    periods_view: 'finance.periods.view',
+    periods_create: 'finance.periods.create',
+    periods_prepare: 'finance.periods.prepare',
+    periods_approve: 'finance.periods.approve',
+    periods_lock: 'finance.periods.lock',
+    reporting_view: 'finance.reporting.view',
+    commission_manage: 'finance.commission.manage',
+    refunds_create: 'finance.refunds.create',
+    payouts_view: 'finance.payouts.view',
+    payouts_reconcile: 'finance.payouts.reconcile',
+    payouts_review: 'finance.payouts.review',
+    payouts_resolve: 'finance.payouts.resolve',
   },
   messages: {
     view_message: 'messages.view_message',
@@ -78,8 +104,32 @@ export const ALL_PERMISSIONS = [
   PERMISSIONS.wallets.manage_payout,
   PERMISSIONS.users.view_user,
   PERMISSIONS.users.manage_user_status,
+  PERMISSIONS.users.manage_permissions,
   PERMISSIONS.messages.view_message,
   PERMISSIONS.messages.reply_message,
+  PERMISSIONS.finance.payments_view,
+  PERMISSIONS.finance.payments_manage,
+  PERMISSIONS.finance.reconciliation_view,
+  PERMISSIONS.finance.reconciliation_import,
+  PERMISSIONS.finance.reconciliation_resolve,
+  PERMISSIONS.finance.expenses_view,
+  PERMISSIONS.finance.expenses_create,
+  PERMISSIONS.finance.expenses_submit,
+  PERMISSIONS.finance.expenses_approve,
+  PERMISSIONS.finance.expenses_reject,
+  PERMISSIONS.finance.expenses_pay,
+  PERMISSIONS.finance.periods_view,
+  PERMISSIONS.finance.periods_create,
+  PERMISSIONS.finance.periods_prepare,
+  PERMISSIONS.finance.periods_approve,
+  PERMISSIONS.finance.periods_lock,
+  PERMISSIONS.finance.reporting_view,
+  PERMISSIONS.finance.commission_manage,
+  PERMISSIONS.finance.refunds_create,
+  PERMISSIONS.finance.payouts_view,
+  PERMISSIONS.finance.payouts_reconcile,
+  PERMISSIONS.finance.payouts_review,
+  PERMISSIONS.finance.payouts_resolve,
 ] as const;
 
 export type Permission = (typeof ALL_PERMISSIONS)[number];
@@ -118,7 +168,7 @@ export const SHOP_MEMBER_PERMISSIONS: Record<ShopMemberRole, readonly Permission
 };
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
-  [Role.ADMIN]: [...ALL_PERMISSIONS],
+  [Role.ADMIN]: ALL_PERMISSIONS.filter((permission) => !permission.startsWith('finance.') && permission !== PERMISSIONS.users.manage_permissions),
   [Role.MERCHANT]: [
     PERMISSIONS.shops.view_shop,
     PERMISSIONS.shops.add_shop,
@@ -175,6 +225,30 @@ export function resolvePermissions(
     else permissions.delete(override.permissionCode);
   }
   return [...permissions];
+}
+
+const ADMIN_MFA_SENSITIVE_PERMISSIONS = new Set<string>([
+  PERMISSIONS.users.manage_permissions,
+  PERMISSIONS.users.manage_user_status,
+  PERMISSIONS.payments.manage_instructions,
+  PERMISSIONS.wallets.approve_payout,
+  PERMISSIONS.wallets.manage_payout,
+]);
+
+export function isAdminMfaEnforcementEnabled(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.ADMIN_MFA_REQUIRED !== 'false';
+}
+
+export function isAdminMfaMandatory(
+  isSuperAdmin: boolean,
+  permissions: readonly string[],
+): boolean {
+  if (!isAdminMfaEnforcementEnabled()) {
+    return false;
+  }
+  return isSuperAdmin || permissions.some(
+    (permission) => permission.startsWith('finance.') || ADMIN_MFA_SENSITIVE_PERMISSIONS.has(permission),
+  );
 }
 
 export function normalizePermissions(value?: string[] | string | null): string[] {

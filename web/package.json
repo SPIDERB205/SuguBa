@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "test": "tsc -p tsconfig.test.json && node --test tests/marketplace.test.mjs tests/api-client.test.mjs tests/checkout.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

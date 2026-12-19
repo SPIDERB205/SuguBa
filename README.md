@@ -266,6 +266,7 @@ npm run build
 flutter pub get --directory mobile\packages\suguba_shared
 flutter pub get --directory mobile\apps\suguba_client
 flutter pub get --directory mobile\apps\suguba_pro
+flutter pub get --directory mobile\apps\suguba_driver
 ```
 
 Application client :

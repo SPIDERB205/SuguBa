@@ -21,3 +21,67 @@
 .pay-status.failed { background: #fee2e2; color: #991b1b; }
 @media (max-width: 1150px) { .payments-layout { grid-template-columns: 1fr; } .payment-detail-panel { position: static; max-height: none; } }
 @media (max-width: 760px) { .payments-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); } .payment-filters { grid-template-columns: repeat(2,minmax(0,1fr)); } .payments-status-line { gap: 10px; } }
+
+.payments-view-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid #e2e8f0; }
+.payments-view-tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: #64748b; padding: 11px 14px; font: inherit; font-weight: 650; cursor: pointer; }
+.payments-view-tabs button.is-active { color: #111827; border-bottom-color: #fbbf24; }
+.manual-payments-panel { display: grid; gap: 16px; }
+.manual-payment-filters { display: flex; flex-wrap: wrap; gap: 12px; }
+.manual-payment-filters label { display: flex; flex-direction: column; gap: 6px; min-width: 190px; color: #475569; font-size: .85rem; font-weight: 600; }
+.manual-payment-filters select { border: 1px solid #dbe3f0; border-radius: 9px; padding: 9px 10px; background: #f8fafc; }
+.manual-payments-layout { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(300px,.9fr); gap: 18px; align-items: start; }
+.manual-payments-list { min-width: 0; }
+.manual-payment-review { display: grid; gap: 14px; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; background: #fbfdff; }
+.manual-review-amount { display: flex; flex-direction: column; gap: 4px; color: #64748b; font-size: .85rem; }
+.manual-review-amount strong { color: #0f172a; font-size: 1.65rem; }
+.manual-status { display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 9px; background: #fef3c7; color: #92400e; font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.manual-status.approved { background: #dcfce7; color: #166534; }
+.manual-status.rejected { background: #fee2e2; color: #991b1b; }
+.manual-review-actions { display: grid; gap: 8px; }
+.manual-review-actions button { width: 100%; }
+.manual-payment-review .detail-grid { grid-template-columns: 1fr; }
+@media (max-width: 1150px) { .manual-payments-layout { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .payments-view-tabs { overflow-x: auto; flex-wrap: nowrap; } .payments-view-tabs button { white-space: nowrap; } }
+
+.provider-health-panel { display: grid; gap: 18px; }
+.provider-health-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
+.provider-health-card { min-width: 0; display: flex; flex-direction: column; gap: 14px; border: 1px solid #e2e8f0; border-radius: 15px; padding: 16px; background: #fff; }
+.provider-health-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.provider-health-heading h4 { margin: 4px 0 0; font-size: 1.05rem; }
+.provider-health-card > p { min-height: 76px; margin: 0; color: #64748b; font-size: .88rem; line-height: 1.55; }
+.provider-state { display: inline-flex; border-radius: 999px; padding: 5px 9px; background: #f1f5f9; color: #475569; font-size: .72rem; font-weight: 700; text-align: center; }
+.provider-state.is-ready { background: #dcfce7; color: #166534; }
+.provider-state.is-off { background: #fef3c7; color: #92400e; }
+.provider-meta { display: grid; gap: 9px; margin: 0; padding: 12px 0; border-top: 1px solid #edf2f7; border-bottom: 1px solid #edf2f7; }
+.provider-meta div { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.provider-meta dt { color: #64748b; font-size: .8rem; }
+.provider-meta dd { margin: 0; color: #0f172a; font-size: .8rem; font-weight: 650; text-align: right; }
+.provider-events { display: grid; gap: 9px; }
+.provider-events h5 { margin: 0; font-size: .88rem; }
+.provider-events > p { margin: 0; font-size: .82rem; }
+.provider-event-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.provider-event-row time { color: #64748b; font-size: .75rem; text-align: right; }
+.webhook-status { border-radius: 6px; padding: 4px 7px; background: #f1f5f9; color: #475569; font-size: .72rem; font-weight: 700; }
+.webhook-status.processed { background: #dcfce7; color: #166534; }
+.webhook-status.failed,.webhook-status.rejected { background: #fee2e2; color: #991b1b; }
+.webhook-status.processing { background: #dbeafe; color: #1d4ed8; }
+.provider-safety-note { border: 1px solid #fde68a; border-radius: 12px; padding: 14px 16px; background: #fffbeb; }
+.provider-safety-note p { margin: 6px 0; color: #78350f; font-size: .88rem; line-height: 1.5; }
+.provider-safety-note span { color: #92400e; font-size: .75rem; }
+@media (max-width: 1050px) { .provider-health-grid { grid-template-columns: 1fr; } .provider-health-card > p { min-height: 0; } }
+
+
+/* Mobile Money refund workflow */
+.payment-refund-box{display:grid;gap:12px;margin-top:18px;padding:14px;border:1px solid #e8d9b8;border-radius:13px;background:#fffcf5}
+.payment-refund-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.payment-refund-heading h4{margin:0;color:var(--sg-forest);font-size:.84rem}
+.payment-refund-heading p{margin:5px 0 0;color:var(--sg-muted);font-size:.7rem;line-height:1.45}
+.payment-refund-heading .ghost-btn{flex:none;padding:7px 9px;border:1px solid var(--sg-border);border-radius:9px;background:#fff;color:var(--sg-forest);font-size:.69rem}
+.payment-refund-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.payment-refund-form label{display:grid;gap:5px;color:var(--sg-muted);font-size:.7rem;font-weight:700}
+.payment-refund-form input,.payment-refund-form textarea{width:100%;min-width:0;padding:9px 10px;border:1px solid var(--sg-border);border-radius:9px;background:#fff;color:var(--sg-ink);font:inherit;font-weight:500}
+.payment-refund-form .payment-refund-reason,.payment-refund-form .payment-refund-note,.payment-refund-form .error-box,.payment-refund-form button{grid-column:1/-1}
+.payment-refund-note{margin:0;color:#856b42;font-size:.68rem;line-height:1.5}
+.payment-refund-form .primary-btn{min-height:40px;border:0;border-radius:10px;background:var(--sg-forest);color:#fff;font-weight:700}
+.payment-refund-form .primary-btn:disabled{opacity:.6;cursor:wait}
+@media(max-width:500px){.payment-refund-heading{flex-direction:column}.payment-refund-form{grid-template-columns:1fr}}

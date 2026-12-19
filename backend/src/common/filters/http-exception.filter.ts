@@ -34,10 +34,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? { message: payload }
         : payload;
 
-    this.logger.error(
-      `HTTP ${status} ${request.method} ${request.originalUrl}`,
-      exception instanceof Error ? exception.stack : undefined,
-    );
+    const logContext = `HTTP ${status} ${request.method} ${request.originalUrl}`;
+    if (status >= 500) {
+      this.logger.error(logContext, exception instanceof Error ? exception.stack : undefined);
+    } else {
+      const details = normalized && typeof normalized === 'object'
+        ? JSON.stringify(normalized)
+        : String(normalized);
+      this.logger.warn(`${logContext} — ${details}`);
+    }
 
     response.status(status).json({
       statusCode: status,

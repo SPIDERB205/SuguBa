@@ -1,4 +1,4 @@
-﻿import { IsString, IsOptional, IsInt, Min, IsBoolean, MaxLength } from 'class-validator';
+﻿import { IsString, IsOptional, IsInt, Min, MinLength, IsBoolean, MaxLength } from 'class-validator';
 
 export class UpdateProductDto {
   @IsOptional() @IsString() @MaxLength(120)
@@ -7,7 +7,7 @@ export class UpdateProductDto {
   @IsOptional() @IsString() @MaxLength(100)
   shopCategoryId?: string | null;
 
-  @IsOptional() @IsString() @Min(2)
+  @IsOptional() @IsString() @MinLength(2)
   name?: string;
 
   @IsOptional() @IsString() @MaxLength(500)
@@ -19,6 +19,6 @@ export class UpdateProductDto {
   @IsOptional() @IsBoolean()
   isPublished?: boolean;
 
-  @IsOptional() @IsString() @Min(2)
+  @IsOptional() @IsString() @MinLength(2)
   slug?: string;
 }

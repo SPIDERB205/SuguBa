@@ -1,6 +1,7 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
-import { MerchantPayoutMode, PaymentProvider, Role } from '@prisma/client';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsIn, IsDateString, Min, MinLength } from 'class-validator';
+import { MerchantPayoutMode, PaymentProvider } from '@prisma/client';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/types/request-user.type';
@@ -18,6 +19,14 @@ class CreatePayoutDto {
 
 class ReviewPayoutDto {
   @IsString() @MinLength(5) reason!: string;
+}
+
+class ReconcilePayoutDto {
+  @IsString() @MinLength(3) providerReference!: string;
+  @IsInt() @Min(0) reportedAmount!: number;
+  @IsIn(['CONFIRMED_PAID', 'PENDING', 'NOT_FOUND']) providerStatus!: 'CONFIRMED_PAID' | 'PENDING' | 'NOT_FOUND';
+  @IsDateString() statementDate!: string;
+  @IsOptional() @IsString() @MinLength(5) notes?: string;
 }
 
 class ResolvePayoutDto {
@@ -57,13 +66,24 @@ export class WalletsController {
   }
 
   @Get('admin/payouts')
-  async listAdminPayouts(@CurrentUser() user: RequestUser) {
-    if (user.role !== Role.ADMIN && !user.isSuperAdmin) {
-      throw new ForbiddenException('Accès réservé à ADMIN/SUPERADMIN.');
-    }
-    return this.prisma.merchantPayout.findMany({
+  async listAdminPayouts(
+    @CurrentUser() user: RequestUser,
+    @Query('status') status?: string,
+    @Query('page') page = '1',
+    @Query('limit') limit = '50',
+  ) {
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_view)) throw new ForbiddenException('Permission finance.payouts.view requise.');
+    const allowedStatuses = ['REQUESTED', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'CANCELLED'];
+    if (status && !allowedStatuses.includes(status)) throw new ForbiddenException('Filtre de statut de reversement invalide.');
+    const currentPage = Math.max(1, Number.isInteger(Number(page)) ? Number(page) : 1);
+    const pageSize = Math.min(100, Math.max(1, Number.isInteger(Number(limit)) ? Number(limit) : 50));
+    const where = status ? { status: status as any } : {};
+    const [items, total, grouped, walletTotals] = await this.prisma.$transaction([
+      this.prisma.merchantPayout.findMany({
+      where,
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      skip: (currentPage - 1) * pageSize,
+      take: pageSize,
       select: {
         id: true,
         shopId: true,
@@ -83,16 +103,35 @@ export class WalletsController {
         wallet: { select: { currency: true } },
         audits: {
           orderBy: { createdAt: 'desc' },
-          take: 10,
           select: {
+            id: true,
+            actorId: true,
             action: true,
             reason: true,
+            details: true,
             createdAt: true,
             actor: { select: { name: true } },
           },
         },
       },
-    });
+      }),
+      this.prisma.merchantPayout.count({ where }),
+      this.prisma.merchantPayout.groupBy({ by: ['status'], orderBy: { status: 'asc' }, _sum: { amount: true }, _count: { _all: true } }),
+      this.prisma.merchantWallet.aggregate({ _sum: { pendingBalance: true, availableBalance: true } }),
+    ]);
+    const summary = Object.fromEntries(allowedStatuses.map((key) => [key, { count: 0, amount: 0 }]));
+    for (const row of grouped) summary[row.status] = { count: typeof row._count === 'object' ? (row._count._all ?? 0) : 0, amount: Number(row._sum?.amount ?? 0) };
+    return { items, pagination: { page: currentPage, limit: pageSize, total, totalPages: Math.ceil(total / pageSize) }, summary: { ...summary, walletPending: Number(walletTotals._sum.pendingBalance ?? 0), walletAvailable: Number(walletTotals._sum.availableBalance ?? 0) } };
+  }
+
+  @Post('admin/payouts/:payoutId/reconcile')
+  async reconcilePayout(
+    @CurrentUser() user: RequestUser,
+    @Param('payoutId') payoutId: string,
+    @Body() dto: ReconcilePayoutDto,
+  ) {
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_reconcile)) throw new ForbiddenException('Permission finance.payouts.reconcile requise.');
+    return this.wallets.recordPayoutReconciliation(payoutId, dto, user.id);
   }
 
   @Post('admin/payouts/:payoutId/review')
@@ -101,9 +140,7 @@ export class WalletsController {
     @Param('payoutId') payoutId: string,
     @Body() dto: ReviewPayoutDto,
   ) {
-    if (!user.isSuperAdmin && !hasPermission(user, PERMISSIONS.wallets.approve_payout)) {
-      throw new ForbiddenException('Permission wallets.approve_payout requise.');
-    }
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_review)) throw new ForbiddenException('Permission finance.payouts.review requise.');
     return this.wallets.reviewManualPayout(payoutId, dto.reason, user.id);
   }
 
@@ -113,9 +150,28 @@ export class WalletsController {
     @Param('payoutId') payoutId: string,
     @Body() dto: ResolvePayoutDto,
   ) {
-    if (!user.isSuperAdmin && !hasPermission(user, PERMISSIONS.wallets.manage_payout)) {
-      throw new ForbiddenException('Permission wallets.manage_payout requise.');
-    }
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_resolve)) throw new ForbiddenException('Permission finance.payouts.resolve requise.');
     return this.wallets.resolveManualPayout(payoutId, dto.succeeded, dto.reason, user.id);
   }
+
+  @Get('admin/payout-reconciliation')
+  async listPayoutReconciliation(@CurrentUser() user: RequestUser) {
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_view)) throw new ForbiddenException('Permission finance.payouts.view requise.');
+    return this.wallets.listPayoutReconciliationBatches();
+  }
+
+  @Get('admin/payout-reconciliation/:id')
+  async payoutReconciliationDetail(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_view)) throw new ForbiddenException('Permission finance.payouts.view requise.');
+    return this.wallets.payoutReconciliationBatchDetail(id);
+  }
+
+  @Post('admin/payout-reconciliation/import')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  async importPayoutReconciliation(@CurrentUser() user: RequestUser, @Query('provider') provider: string, @UploadedFile() file?: {buffer:Buffer;originalname:string;size:number}) {
+    if (!hasPermission(user, PERMISSIONS.finance.payouts_view)) throw new ForbiddenException('Permission finance.payouts.view requise.');
+    if (!Object.values(PaymentProvider).includes(provider as PaymentProvider)) throw new BadRequestException('Opérateur invalide.');
+    return this.wallets.importPayoutStatement(provider as PaymentProvider, file as any, user.id);
+  }
+
 }
