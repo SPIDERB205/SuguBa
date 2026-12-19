@@ -214,6 +214,6 @@ export default function ManualPaymentsPanel() {
           </>}
       </aside>
     </div>
-    <p className="warning-box">La validation est une opération comptable : vérifiez le crédit réel sur le compte marchand Orange Money ou Moov Money avant d’approuver. La preuve téléversée seule ne confirme pas la réception des fonds.</p>
+    <p className="warning-box">La validation est une opération comptable : vérifiez le crédit réel sur le compte marchand Orange Money, Moov Money ou Wave avant d’approuver. La preuve téléversée seule ne confirme pas la réception des fonds.</p>
   </section>;
 }
