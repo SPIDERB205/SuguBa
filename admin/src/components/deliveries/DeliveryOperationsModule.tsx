@@ -81,6 +81,7 @@ export default function DeliveryOperationsModule({ search, canViewDriverLocation
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [drivers, setDrivers] = useState<DeliveryDriver[]>([]);
+  const [assignableDrivers, setAssignableDrivers] = useState<Array<Pick<DeliveryDriver, 'id' | 'name' | 'phone' | 'status' | 'driverAvailable'>>>([]);
   const [driversLoading, setDriversLoading] = useState(false);
   const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
   const [assignmentBusyId, setAssignmentBusyId] = useState<string | null>(null);
@@ -124,7 +125,10 @@ export default function DeliveryOperationsModule({ search, canViewDriverLocation
     return () => window.clearInterval(interval);
   }, [load]);
   useEffect(() => {
-    if (!canViewDriverLocations && !canAssignDrivers) return;
+    if (!canViewDriverLocations) {
+      setDrivers([]);
+      return;
+    }
     let cancelled = false;
     setDriversLoading(true);
     const loadAllDrivers = async () => {
@@ -142,11 +146,25 @@ export default function DeliveryOperationsModule({ search, canViewDriverLocation
       .catch(() => { if (!cancelled) setDrivers([]); })
       .finally(() => { if (!cancelled) setDriversLoading(false); });
     return () => { cancelled = true; };
-  }, [canViewDriverLocations, canAssignDrivers]);
+  }, [canViewDriverLocations]);
+
+  useEffect(() => {
+    if (!canAssignDrivers) {
+      setAssignableDrivers([]);
+      return;
+    }
+    let cancelled = false;
+    apiRequest<{ items: Array<Pick<DeliveryDriver, 'id' | 'name' | 'phone' | 'status' | 'driverAvailable'>> }>('/drivers/available-for-assignment')
+      .then((result) => { if (!cancelled) setAssignableDrivers(result.items); })
+      .catch(() => { if (!cancelled) setAssignableDrivers([]); });
+    return () => { cancelled = true; };
+  }, [canAssignDrivers]);
 
   const selectedTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
   const unassignedCount = orders.filter((order) => !order.driver).length;
-  const availableDrivers = drivers.filter((driver) => driver.status === 'ACTIVE' && driver.driverAvailable);
+  const availableDrivers = canAssignDrivers
+    ? assignableDrivers
+    : drivers.filter((driver) => driver.status === 'ACTIVE' && driver.driverAvailable);
   const recentMaliPositions = drivers.filter((driver) => isRecentMaliPosition(driver, Date.now())).length;
   const attentionOrders = orders
     .map((order) => ({ order, attention: getDeliveryAttention(order, Date.now()) }))
