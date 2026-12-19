@@ -694,7 +694,17 @@ export class OrdersService {
       .sort((a, b) => a.score - b.score);
 
     const best = ranked[0];
-    if (!best) return null;
+    if (!best) {
+      await this.prisma.order.updateMany({
+        where: { id: orderId, status: OrderStatus.CONFIRMED, driverId: null },
+        data: {
+          suggestedDriverId: null,
+          driverSuggestionReason: 'Aucun livreur actif et disponible avec une charge compatible. Une affectation manuelle est nécessaire.',
+          driverSuggestedAt: new Date(),
+        },
+      });
+      return null;
+    }
     const reason = best.distanceKm === null
       ? `Charge la plus faible : ${best.workload} livraison(s) active(s). Position GPS récente indisponible.`
       : `Position GPS récente : environ ${best.distanceKm.toFixed(1)} km ; ${best.workload} livraison(s) active(s).`;
