@@ -568,3 +568,4 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
             ]),
     );
   }
+}
