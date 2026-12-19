@@ -128,7 +128,7 @@ export default function OrdersModule({ search, canAssignDriver, canChangeStatus,
           <OrderDisputePanel claims={selected.claims} />
           <OrderTimeline audits={selected.audits} />
           {canAssignDriver && ['CONFIRMED', 'DELIVERING'].includes(selected.status) && !['CANCELLED', 'DELIVERED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(selected.status) &&
-            <DriverAssignmentDialog driverId={selected.driver?.id ?? selected.suggestedDriver?.id ?? ''} drivers={drivers} busy={busy} onAssign={(driverId) => void assign(driverId)} />}
+            <DriverAssignmentDialog driverId={selected.driver?.id ?? ''} suggestedDriverId={selected.suggestedDriver?.id} drivers={drivers} busy={busy} onAssign={(driverId) => void assign(driverId)} />}
           <OrderActionButtons order={selected} canChangeStatus={canChangeStatus} canCancel={canCancel} busy={busy} onStatus={(next) => void changeStatus(next)} onCancelRequest={() => setCancelDialogOpen(true)} />
           {cancelDialogOpen && <OrderCancelDialog busy={busy} onCancel={(reason) => void changeStatus('CANCELLED', reason)} />}
         </>}
