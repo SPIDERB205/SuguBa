@@ -254,7 +254,12 @@ export class ManualPaymentsService {
       });
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
     if (result.status === ManualPaymentStatus.APPROVED) {
-      for (const order of target.orders) {
+      const confirmedOrders = result.orderId
+        ? [{ id: result.orderId }]
+        : result.orderGroupId
+          ? await this.prisma.order.findMany({ where: { orderGroupId: result.orderGroupId }, select: { id: true } })
+          : [];
+      for (const order of confirmedOrders) {
         try { await this.ordersService?.suggestDriverForOrder(order.id); } catch { /* Approval is committed; manual assignment remains available. */ }
       }
     }
