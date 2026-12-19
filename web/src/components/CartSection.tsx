@@ -21,6 +21,7 @@ type CartSectionProps = {
   onDeliveryNeighborhoodChange: (value: string) => void;
   onDeliveryNotesChange: (value: string) => void;
   onUseCurrentLocation: () => void;
+  onClearLocation: () => void;
   onCheckout: () => void;
   onViewOrders: () => void;
   onResume: () => void;
@@ -47,6 +48,7 @@ export default function CartSection({
   onDeliveryNeighborhoodChange,
   onDeliveryNotesChange,
   onUseCurrentLocation,
+  onClearLocation,
   onCheckout,
   onViewOrders,
   onResume,
@@ -85,7 +87,10 @@ export default function CartSection({
           </label>
           <div className="field">
             <button type="button" className="secondary-button" disabled={submitting} onClick={onUseCurrentLocation}>Ajouter ma position GPS (facultatif)</button>
-            {deliveryLatitude !== null && deliveryLongitude !== null && <small className="muted">Position enregistrée : {deliveryLatitude.toFixed(6)}, {deliveryLongitude.toFixed(6)}</small>}
+            {deliveryLatitude !== null && deliveryLongitude !== null && <div className="muted">
+              <small>Position enregistrée : {deliveryLatitude.toFixed(6)}, {deliveryLongitude.toFixed(6)}</small>
+              <button type="button" className="text-button" disabled={submitting} onClick={onClearLocation}>Retirer le point GPS</button>
+            </div>}
           </div>
           <label className="field">Instructions complémentaires (facultatif)
             <textarea maxLength={1000} value={deliveryNotes} disabled={submitting} placeholder="Appeler à l’arrivée, couleur du portail…" onChange={(event) => onDeliveryNotesChange(event.target.value)} />
