@@ -113,9 +113,17 @@ export default function OrdersModule({ search, canAssignDriver, canChangeStatus,
         <div className="pagination-row"><button className="ghost-btn" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>Précédent</button><span>{total} résultat(s)</span><button className="ghost-btn" disabled={page >= pages || loading} onClick={() => setPage((value) => value + 1)}>Suivant</button></div>
       </section>
 
-      <OrderDetails order={selected}>
-        {selected && <>
-          <dl className="detail-grid">
+      {selected && (
+        <div className="modal-backdrop order-details-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}>
+          <section className="modal-card order-details-modal" role="dialog" aria-modal="true" aria-labelledby="order-details-modal-title">
+            <div className="modal-header">
+              <h3 id="order-details-modal-title">Détails de la commande #{selected.id.slice(0, 8)}</h3>
+              <button type="button" aria-label="Fermer les détails de la commande" onClick={() => setSelected(null)}>×</button>
+            </div>
+            <div className="modal-body">
+              <OrderDetails order={selected}>
+                {selected && <>
+                  <dl className="detail-grid">
             <OrderCustomerPanel name={selected.customer?.name} />
             <OrderMerchantPanel name={selected.shop?.name} />
             <div><dt>Montant</dt><dd>{new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', maximumFractionDigits: 0 }).format(Number(selected.totalAmount))}</dd></div>
@@ -131,8 +139,12 @@ export default function OrdersModule({ search, canAssignDriver, canChangeStatus,
             <DriverAssignmentDialog driverId={selected.driver?.id ?? ''} suggestedDriverId={selected.suggestedDriver?.id} drivers={drivers} busy={busy} onAssign={(driverId) => void assign(driverId)} />}
           <OrderActionButtons order={selected} canChangeStatus={canChangeStatus} canCancel={canCancel} busy={busy} onStatus={(next) => void changeStatus(next)} onCancelRequest={() => setCancelDialogOpen(true)} />
           {cancelDialogOpen && <OrderCancelDialog busy={busy} onCancel={(reason) => void changeStatus('CANCELLED', reason)} />}
-        </>}
-      </OrderDetails>
+                </>}
+              </OrderDetails>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   </div>;
 }
