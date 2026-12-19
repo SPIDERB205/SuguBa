@@ -296,4 +296,47 @@ describe('Delivery OTP security', () => {
     expect(result.paidAt).toBeNull();
     expect(tx.orderAudit.create).toHaveBeenCalled();
   });
+
+  it('rejects a second concurrent valid OTP confirmation before settling delivery', async () => {
+    const order = makeOrder({
+      deliveryOtpHash: hashOtp('order-1', '123456'),
+      deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const attemptUpdate = jest.fn().mockResolvedValue({ count: 1 });
+    const verifyUpdate = jest.fn().mockResolvedValue({ count: 0 });
+    const deliveredOrderUpdate = jest.fn();
+    const auditCreate = jest.fn();
+    const tx = {
+      order: {
+        updateMany: verifyUpdate,
+        findUnique: jest.fn(),
+        update: deliveredOrderUpdate,
+      },
+      orderAudit: { create: auditCreate },
+    };
+    const transaction = jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx));
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(order), updateMany: attemptUpdate },
+      $transaction: transaction,
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(attemptUpdate).toHaveBeenCalledTimes(1);
+    expect(verifyUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'order-1',
+        driverId: 'driver-1',
+        deliveryOtpVerifiedAt: null,
+        deliveryOtpHash: order.deliveryOtpHash,
+      }),
+      data: { deliveryOtpVerifiedAt: expect.any(Date) },
+    }));
+    expect(deliveredOrderUpdate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
 });
