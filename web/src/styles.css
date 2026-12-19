@@ -1696,3 +1696,7 @@ body { background: #f8f9f6; }
   display: inline-flex; align-items: center; padding: 6px 9px;
   border-radius: 7px; font-size: .74rem; font-weight: 850; line-height: 1;
 }
+
+.catalog-promo-pricing { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.catalog-promo-pricing strong { color: #b77900; }
+.catalog-promo-pricing del { color: #87908a; font-size: .76rem; font-weight: 500; }
