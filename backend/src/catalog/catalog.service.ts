@@ -93,6 +93,7 @@ export class CatalogService {
     });
     if (!shop) throw new NotFoundException('Boutique publique introuvable.');
     const now = new Date();
+    const newArrivalsSince = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const [rating, reviews, promotions] = await Promise.all([
       this.prisma.productReview.aggregate({ where: { product: { shopId: id, isPublished: true } }, _avg: { rating: true }, _count: { _all: true } }),
       this.prisma.productReview.findMany({
@@ -106,12 +107,24 @@ export class CatalogService {
         orderBy: { startsAt: 'desc' },
       }),
     ]);
+    const appliesToAllProducts = promotions.some((promotion) => promotion.productIds.length === 0);
+    const promotedProductIds = [...new Set(promotions.flatMap((promotion) => promotion.productIds))];
+    const [newProductsCount, promotionProductCount] = await Promise.all([
+      this.prisma.product.count({ where: { shopId: id, isPublished: true, createdAt: { gte: newArrivalsSince } } }),
+      promotions.length === 0
+        ? Promise.resolve(0)
+        : appliesToAllProducts
+          ? Promise.resolve(shop._count.products)
+          : this.prisma.product.count({ where: { shopId: id, isPublished: true, id: { in: promotedProductIds } } }),
+    ]);
     return {
       ...shop,
       bannerUrl: normalizeBannerUrl(shop.bannerUrl),
       bannerUrls: normalizeBannerUrls(shop.bannerUrls, shop.bannerUrl),
       ratingAverage: rating._avg.rating === null ? null : Number(rating._avg.rating.toFixed(1)),
       ratingCount: rating._count._all,
+      newProductsCount,
+      promotionProductCount,
       reviews,
       promotions,
     };
@@ -131,6 +144,10 @@ export class CatalogService {
     }
     if (query.shopCategoryId) {
       where.shopCategoryId = query.shopCategoryId;
+    }
+    if (query.sort === 'newest') {
+      const newArrivalsSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      where.createdAt = { gte: newArrivalsSince };
     }
 
     if (query.neighborhood) {
