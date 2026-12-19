@@ -47,7 +47,9 @@ export function useCheckout({
     setSubmitting(true);
     setError('');
     setNotice('');
-    const key = idempotencyKey || crypto.randomUUID();
+    const key = idempotencyKey || (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `checkout-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     setIdempotencyKey(key);
     try {
       const payload = buildCheckoutPayload(cart, {
