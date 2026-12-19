@@ -8,12 +8,19 @@ type CartSectionProps = {
   shopCount: number;
   submitting: boolean;
   token: string;
+  deliveryAddress: string;
+  deliveryNeighborhood: string;
+  deliveryLatitude: number | null;
+  deliveryLongitude: number | null;
   deliveryNotes: string;
   uncertain: boolean;
   uncertainShop: string;
   onQuantityChange: (variantId: string, delta: number) => void;
   onRemove: (variantId: string) => void;
+  onDeliveryAddressChange: (value: string) => void;
+  onDeliveryNeighborhoodChange: (value: string) => void;
   onDeliveryNotesChange: (value: string) => void;
+  onUseCurrentLocation: () => void;
   onCheckout: () => void;
   onViewOrders: () => void;
   onResume: () => void;
@@ -27,12 +34,19 @@ export default function CartSection({
   shopCount,
   submitting,
   token,
+  deliveryAddress,
+  deliveryNeighborhood,
+  deliveryLatitude,
+  deliveryLongitude,
   deliveryNotes,
   uncertain,
   uncertainShop,
   onQuantityChange,
   onRemove,
+  onDeliveryAddressChange,
+  onDeliveryNeighborhoodChange,
   onDeliveryNotesChange,
+  onUseCurrentLocation,
   onCheckout,
   onViewOrders,
   onResume,
@@ -63,11 +77,21 @@ export default function CartSection({
           </div>
           <p className="cart-total">Total indicatif : <strong>{money(total)}</strong></p>
           <p className="muted">Les prix et stocks seront vérifiés lors de la commande. En cas de changement, retirez les articles concernés et ajoutez-les à nouveau après actualisation du catalogue. Paiement à la livraison.</p>
-          <label className="field">Adresse ou instructions de livraison (facultatif)
-            <textarea maxLength={1000} value={deliveryNotes} disabled={submitting} onChange={(event) => onDeliveryNotesChange(event.target.value)} />
+          <label className="field">Adresse de livraison *
+            <textarea required minLength={5} maxLength={500} value={deliveryAddress} disabled={submitting} placeholder="Rue, porte, repère et indications pour trouver le client" onChange={(event) => onDeliveryAddressChange(event.target.value)} />
           </label>
-          {shopCount > 1 && <p className="muted">Une commande distincte sera créée pour chaque boutique.</p>}
-          {token && <button className="primary-button" type="button" disabled={submitting || uncertain} onClick={onCheckout}>
+          <label className="field">Quartier / commune (facultatif)
+            <input maxLength={120} value={deliveryNeighborhood} disabled={submitting} placeholder="Ex. : ACI 2000, Bamako" onChange={(event) => onDeliveryNeighborhoodChange(event.target.value)} />
+          </label>
+          <div className="field">
+            <button type="button" className="secondary-button" disabled={submitting} onClick={onUseCurrentLocation}>Ajouter ma position GPS (facultatif)</button>
+            {deliveryLatitude !== null && deliveryLongitude !== null && <small className="muted">Position enregistrée : {deliveryLatitude.toFixed(6)}, {deliveryLongitude.toFixed(6)}</small>}
+          </div>
+          <label className="field">Instructions complémentaires (facultatif)
+            <textarea maxLength={1000} value={deliveryNotes} disabled={submitting} placeholder="Appeler à l’arrivée, couleur du portail…" onChange={(event) => onDeliveryNotesChange(event.target.value)} />
+          </label>
+          {shopCount > 1 && <p className="muted">Votre panier sera regroupé dans un seul checkout, avec une commande par boutique et la même adresse de livraison.</p>}
+          {token && <button className="primary-button" type="button" disabled={submitting || uncertain || deliveryAddress.trim().length < 5} onClick={onCheckout}>
             {submitting ? 'Validation en cours…' : 'Valider la commande'}
           </button>}
         </>
