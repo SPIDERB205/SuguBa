@@ -55,8 +55,8 @@ export default function OrdersModule({ search, canAssignDriver, canChangeStatus,
   }, []);
   useEffect(() => {
     if (!canAssignDriver) return;
-    apiRequest<{ items: Driver[] }>('/drivers?status=ACTIVE&limit=100')
-      .then((result) => setDrivers(result.items.filter((driver) => driver.status === 'ACTIVE' && driver.driverAvailable)))
+    apiRequest<{ items: Driver[] }>('/drivers/available-for-assignment')
+      .then((result) => setDrivers(result.items))
       .catch(() => setDrivers([]));
   }, [canAssignDriver]);
 
