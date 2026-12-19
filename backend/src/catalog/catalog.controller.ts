@@ -39,29 +39,29 @@ export class CatalogController {
   }
 
   @Put('shops/:id/follow')
-  @UseGuards(JwtAuthGuard)
   @RequireRoles(Role.CLIENT)
+  @UseGuards(JwtAuthGuard)
   followShop(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
     return this.catalogService.followShop(id, user.id);
   }
 
   @Get('shops/:id/follow')
-  @UseGuards(JwtAuthGuard)
   @RequireRoles(Role.CLIENT)
+  @UseGuards(JwtAuthGuard)
   followStatus(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
     return this.catalogService.isShopFollowed(id, user.id);
   }
 
   @Delete('shops/:id/follow')
-  @UseGuards(JwtAuthGuard)
   @RequireRoles(Role.CLIENT)
+  @UseGuards(JwtAuthGuard)
   unfollowShop(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
     return this.catalogService.unfollowShop(id, user.id);
   }
 
   @Put('products/:id/review')
-  @UseGuards(JwtAuthGuard)
   @RequireRoles(Role.CLIENT)
+  @UseGuards(JwtAuthGuard)
   reviewProduct(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: RequestUser,
