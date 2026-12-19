@@ -651,7 +651,7 @@ export class OrdersService {
    * GPS positions older than 30 minutes are ignored. Distance is a straight-line
    * estimate until SuguBa integrates a road-routing provider.
    */
-  private async suggestDriverForOrder(orderId: string, actorId: string) {
+  async suggestDriverForOrder(orderId: string, actorId?: string) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       select: { id: true, status: true, driverId: true, deliveryLatitude: true, deliveryLongitude: true },
@@ -704,13 +704,15 @@ export class OrdersService {
       data: { suggestedDriverId: best.driver.id, driverSuggestionReason: reason, driverSuggestedAt: new Date() },
     });
     if (saved.count !== 1) return null;
-    await this.prisma.orderAudit.create({
-      data: {
-        orderId, actorId, action: 'DRIVER_SUGGESTED',
-        newDriverId: best.driver.id,
-        details: { reason, workload: best.workload, distanceKm: best.distanceKm, scoring: 'fresh_gps_then_workload' },
-      },
-    });
+    if (actorId) {
+      await this.prisma.orderAudit.create({
+        data: {
+          orderId, actorId, action: 'DRIVER_SUGGESTED',
+          newDriverId: best.driver.id,
+          details: { reason, workload: best.workload, distanceKm: best.distanceKm, scoring: 'fresh_gps_then_workload' },
+        },
+      });
+    }
     return { driverId: best.driver.id, driverName: best.driver.name, reason };
   }
 
