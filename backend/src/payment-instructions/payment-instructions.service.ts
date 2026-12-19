@@ -75,10 +75,13 @@ export class PaymentInstructionsService {
       select: {
         orangePhone: true,
         moovPhone: true,
+        wavePhone: true,
         orangeHolderName: true,
         moovHolderName: true,
+        waveHolderName: true,
         orangeEnabled: true,
         moovEnabled: true,
+        waveEnabled: true,
         instructions: true,
         updatedAt: true,
         updatedBy: { select: { id: true, name: true } },
