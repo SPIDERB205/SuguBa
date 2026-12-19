@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional,
 } from '@nestjs/common';
 import {
   CommissionStatus, LedgerAccount, LedgerDirection, LedgerEntryType, ManualPaymentStatus,
@@ -22,7 +22,7 @@ const PRIVATE_DIR = () => resolve(process.env.PRIVATE_UPLOAD_DIR || join(process
 
 @Injectable()
 export class ManualPaymentsService {
-  constructor(private readonly prisma: PrismaService, private readonly ordersService: OrdersService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly ordersService?: OrdersService) {}
 
   private assertProvider(provider: PaymentProvider) {
     if (provider !== PaymentProvider.ORANGE_MONEY && provider !== PaymentProvider.MOOV_MONEY) {
@@ -255,7 +255,7 @@ export class ManualPaymentsService {
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
     if (result.status === ManualPaymentStatus.APPROVED) {
       for (const order of target.orders) {
-        try { await this.ordersService.suggestDriverForOrder(order.id); } catch { /* Approval is committed; manual assignment remains available. */ }
+        try { await this.ordersService?.suggestDriverForOrder(order.id); } catch { /* Approval is committed; manual assignment remains available. */ }
       }
     }
     return result;
