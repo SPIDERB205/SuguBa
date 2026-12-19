@@ -478,7 +478,7 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
           keyboardType: TextInputType.number,
           maxLength: 6,
           decoration: const InputDecoration(labelText: 'Code à 6 chiffres', border: OutlineInputBorder()),
-          validator: (value) => RegExp(r'^\d{6}.hasMatch(value?.trim() ?? '')
+          validator: (value) => RegExp(r'^[0-9]{6}$').hasMatch(value?.trim() ?? '')
             ? null : 'Saisissez le code à 6 chiffres communiqué par le client.',
         )),
         actions: [
