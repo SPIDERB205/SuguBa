@@ -136,10 +136,12 @@ export class CatalogService {
       shop: publicShopWhere(),
     };
     const now = new Date();
-    const activePromotions = await this.prisma.promotion.findMany({
-      where: { scope: { in: ['PLATFORM', 'SHOP'] }, status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gt: now } },
-      select: { id: true, name: true, scope: true, shopId: true, discountType: true, discountValue: true, productIds: true },
-    });
+    const activePromotions = this.prisma.promotion?.findMany
+      ? await this.prisma.promotion.findMany({
+          where: { scope: { in: ['PLATFORM', 'SHOP'] }, status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gt: now } },
+          select: { id: true, name: true, scope: true, shopId: true, discountType: true, discountValue: true, productIds: true },
+        })
+      : [];
 
     if (query.categoryId) {
       where.categoryId = query.categoryId;
