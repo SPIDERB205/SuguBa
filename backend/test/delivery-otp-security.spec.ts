@@ -160,6 +160,57 @@ describe('Delivery OTP security', () => {
     }));
   });
 
+  it('blocks confirmation after the maximum number of failed OTP attempts', async () => {
+    const updateMany = jest.fn();
+    const service = new DeliveryService({
+      order: {
+        findUnique: jest.fn().mockResolvedValue(makeOrder({
+          deliveryOtpHash: hashOtp('order-1', '123456'),
+          deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+          deliveryOtpAttempts: 5,
+        })),
+        updateMany,
+      },
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an OTP attempt when another request has already consumed the attempt limit', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const service = new DeliveryService({
+      order: {
+        findUnique: jest.fn().mockResolvedValue(makeOrder({
+          deliveryOtpHash: hashOtp('order-1', '123456'),
+          deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+          deliveryOtpAttempts: 4,
+        })),
+        updateMany,
+      },
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'order-1',
+        driverId: 'driver-1',
+        deliveryOtpAttempts: { lt: 5 },
+      }),
+      data: { deliveryOtpAttempts: { increment: 1 } },
+    }));
+  });
+
   it('rejects an expired OTP without consuming another attempt', async () => {
     const updateMany = jest.fn();
     const service = new DeliveryService({
