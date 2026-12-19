@@ -480,9 +480,11 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
         );
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ouverture de la navigation impossible.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ouverture de la navigation impossible.')),
+        );
+      }
     }
   }
 
