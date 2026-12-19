@@ -478,7 +478,98 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
           keyboardType: TextInputType.number,
           maxLength: 6,
           decoration: const InputDecoration(labelText: 'Code à 6 chiffres', border: OutlineInputBorder()),
-          validator: (value) => RegExp(r'^\\d{6}$').hasMatch(value?.trim() ?? '')
+          validator: (value) => RegExp(r'^\d{6}.hasMatch(value?.trim() ?? '')
+            ? null : 'Saisissez le code à 6 chiffres communiqué par le client.',
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+          FilledButton(onPressed: () {
+            if (formKey.currentState!.validate()) Navigator.pop(ctx, controller.text.trim());
+          }, child: const Text('Confirmer')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (otp == null) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(driverApiClientProvider).request<Map<String, dynamic>>(
+        method: 'POST', path: '/delivery/orders/${widget.orderId}/confirm',
+        data: {'otp': otp},
+        parser: (data) => Map<String, dynamic>.from(data as Map),
+      );
+      await _load();
+      await widget.onChanged();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Livraison confirmée.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void initState() { super.initState(); Future.microtask(_load); }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = _order;
+    final status = order?['status'] as String? ?? '';
+    final items = order?['items'] as List? ?? const [];
+    final shop = Map<String, dynamic>.from(order?['shop'] as Map? ?? const {});
+    final customer = Map<String, dynamic>.from(order?['customer'] as Map? ?? const {});
+    return Scaffold(
+      appBar: AppBar(title: const Text('Détail de la livraison')),
+      body: _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+          ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(_error!, textAlign: TextAlign.center)))
+          : ListView(padding: const EdgeInsets.all(16), children: [
+              Card(child: ListTile(
+                title: Text('Commande ${widget.orderId.substring(0, 8)}'),
+                subtitle: Text('Statut : $status'),
+                trailing: IconButton(tooltip: 'Actualiser', onPressed: _load, icon: const Icon(Icons.refresh)),
+              )),
+              Card(child: Column(children: [
+                ListTile(leading: const Icon(Icons.storefront_outlined), title: Text(shop['name'] as String? ?? 'Boutique')),
+                ListTile(leading: const Icon(Icons.person_outline), title: Text(customer['name'] as String? ?? 'Client')),
+                ListTile(leading: const Icon(Icons.payments_outlined), title: Text(order?['paymentMethod'] as String? ?? 'Paiement')),
+                ListTile(leading: const Icon(Icons.receipt_long_outlined), title: Text('${order?['totalAmount'] ?? '—'} F CFA')),
+              ])),
+              Text('Articles', style: Theme.of(context).textTheme.titleLarge),
+              ...items.map((raw) {
+                final item = Map<String, dynamic>.from(raw as Map);
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(item['product'] is Map
+                    ? (item['product']['name'] as String? ?? 'Article') : 'Article'),
+                  subtitle: Text('Quantité : ${item['quantity'] ?? '—'}'),
+                );
+              }),
+              const SizedBox(height: 12),
+              if (status == 'CONFIRMED')
+                FilledButton.icon(
+                  onPressed: _busy ? null : _startDelivery,
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(_busy ? 'Mise à jour…' : 'Démarrer la livraison'),
+                ),
+              if (status == 'DELIVERING')
+                FilledButton.icon(
+                  onPressed: _busy ? null : _confirmWithOtp,
+                  icon: const Icon(Icons.verified_outlined),
+                  label: Text(_busy ? 'Confirmation…' : 'Confirmer avec le code client'),
+                ),
+              if (status == 'DELIVERED')
+                const ListTile(leading: Icon(Icons.check_circle, color: Colors.green), title: Text('Livraison terminée')),
+            ]),
+    );
+  }
+}
+).hasMatch(value?.trim() ?? '')
             ? null : 'Saisissez le code à 6 chiffres communiqué par le client.',
         )),
         actions: [
