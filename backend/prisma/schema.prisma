@@ -1205,10 +1205,13 @@ model PaymentInstructionSettings {
   id                String   @id @default("default")
   orangePhone       String
   moovPhone         String
+  wavePhone         String   @default("")
   orangeHolderName  String   @default("")
   moovHolderName    String   @default("")
+  waveHolderName     String   @default("")
   orangeEnabled     Boolean  @default(true)
   moovEnabled       Boolean  @default(true)
+  waveEnabled       Boolean  @default(false)
   instructions      String   @default("Effectuez le transfert, puis conservez la référence de transaction.")
   updatedById       String?
   createdAt         DateTime @default(now())
