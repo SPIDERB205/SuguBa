@@ -20,7 +20,6 @@ export class PaymentsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly ordersService: OrdersService,
     @Inject(PAYMENT_ADAPTERS) adapters: PaymentProviderAdapter[],
     @Optional() private readonly ordersService?: OrdersService,
   ) {
