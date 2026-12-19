@@ -48,13 +48,12 @@ export default function CartSection({
   onDeliveryNotesChange, onUseCurrentLocation, onClearLocation, onCheckout, onSubmitPayment,
   onViewOrders, onResume, onLogin,
 }: CartSectionProps) {
-  const [paymentMethod, setPaymentMethod] = useState<'CASH_ON_DELIVERY' | 'MOBILE_MONEY'>('CASH_ON_DELIVERY');
-  const [paymentProvider, setPaymentProvider] = useState<CheckoutPaymentProvider>('ORANGE_MONEY');
+  const [paymentChoice, setPaymentChoice] = useState<'CASH_ON_DELIVERY' | CheckoutPaymentProvider>('CASH_ON_DELIVERY');
   const [payerPhone, setPayerPhone] = useState('');
   const [transactionReference, setTransactionReference] = useState('');
   const [proof, setProof] = useState<File | null>(null);
   const hasGps = deliveryLatitude !== null && deliveryLongitude !== null;
-  const selectedOperator = paymentOperators.find((operator) => operator.code === paymentProvider);
+  const selectedOperator = paymentChoice === 'CASH_ON_DELIVERY' ? undefined : paymentOperators.find((operator) => operator.code === paymentChoice);
   if (view !== 'cart') return null;
 
   return (
@@ -132,29 +131,26 @@ export default function CartSection({
 
           <fieldset className="field">
             <legend>Moyen de paiement *</legend>
-            <label><input type="radio" name="checkout-payment" checked={paymentMethod === 'CASH_ON_DELIVERY'} onChange={() => setPaymentMethod('CASH_ON_DELIVERY')} /> Espèces à la livraison</label>
-            <label><input type="radio" name="checkout-payment" checked={paymentMethod === 'MOBILE_MONEY'} onChange={() => setPaymentMethod('MOBILE_MONEY')} /> Mobile Money</label>
+            <label>
+              <input type="radio" name="checkout-payment" checked={paymentChoice === 'CASH_ON_DELIVERY'} onChange={() => setPaymentChoice('CASH_ON_DELIVERY')} />
+              Espèces à la livraison
+            </label>
+            {PROVIDERS.map((provider) => {
+              const configured = paymentOperators.find((operator) => operator.code === provider.code);
+              return <label key={provider.code}>
+                <input type="radio" name="checkout-payment" value={provider.code}
+                  checked={paymentChoice === provider.code} disabled={!configured?.enabled || !configured.phone}
+                  onChange={() => setPaymentChoice(provider.code)} />
+                {provider.label}
+                {!configured?.enabled && <small className="muted"> — configuration non disponible pour le moment</small>}
+              </label>;
+            })}
+            {!paymentOperators.length && <p className="muted">Chargement des opérateurs ou instructions de paiement non configurées.</p>}
           </fieldset>
-          {paymentMethod === 'MOBILE_MONEY' && (
-            <fieldset className="field">
-              <legend>Choisissez votre opérateur *</legend>
-              {PROVIDERS.map((provider) => {
-                const configured = paymentOperators.find((operator) => operator.code === provider.code);
-                return <label key={provider.code}>
-                  <input type="radio" name="checkout-provider" value={provider.code}
-                    checked={paymentProvider === provider.code} disabled={!configured?.enabled || !configured.phone}
-                    onChange={() => setPaymentProvider(provider.code)} />
-                  {provider.label}
-                  {!configured?.enabled && <small className="muted"> — configuration non disponible pour le moment</small>}
-                </label>;
-              })}
-              {!paymentOperators.length && <p className="muted">Chargement des opérateurs ou instructions de paiement non configurées.</p>}
-            </fieldset>
-          )}
           {shopCount > 1 && <p className="muted">Votre panier sera regroupé dans un seul checkout, avec une commande par boutique et la même destination.</p>}
           {token && <button className="primary-button" type="button"
-            disabled={submitting || uncertain || (!hasGps && deliveryAddress.trim().length < 5) || (paymentMethod === 'MOBILE_MONEY' && (!selectedOperator?.enabled || !selectedOperator.phone))}
-            onClick={() => onCheckout(paymentMethod, paymentMethod === 'MOBILE_MONEY' ? paymentProvider : undefined)}>
+            disabled={submitting || uncertain || (!hasGps && deliveryAddress.trim().length < 5) || (paymentChoice !== 'CASH_ON_DELIVERY' && (!selectedOperator?.enabled || !selectedOperator.phone))}
+            onClick={() => onCheckout(paymentChoice === 'CASH_ON_DELIVERY' ? 'CASH_ON_DELIVERY' : 'MOBILE_MONEY', paymentChoice === 'CASH_ON_DELIVERY' ? undefined : paymentChoice)}>
             {submitting ? 'Validation en cours…' : 'Valider la commande'}
           </button>}
         </>
