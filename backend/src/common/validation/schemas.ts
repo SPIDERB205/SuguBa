@@ -311,7 +311,7 @@ export const createCheckoutSchema = z.object({
   customerId: objectIdSchema.optional(),
   idempotencyKey: z.string().trim().min(16).max(128).regex(/^[a-zA-Z0-9._:-]+$/, 'La clé d’idempotence est invalide.'),
   paymentMethod: z.nativeEnum(PaymentMethod),
-  deliveryAddress: z.string().trim().min(5, 'Une adresse de livraison valide est obligatoire.').max(500),
+  deliveryAddress: z.string().trim().min(5, 'Une adresse de livraison doit contenir au moins 5 caractères.').max(500).optional(),
   deliveryNeighborhood: z.string().trim().max(120).optional(),
   deliveryLatitude: z.number().finite().min(-90).max(90).optional(),
   deliveryLongitude: z.number().finite().min(-180).max(180).optional(),
@@ -319,6 +319,9 @@ export const createCheckoutSchema = z.object({
   promoCode: z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_-]+$/).optional(),
   items: z.array(createOrderItemSchema).min(1).max(100),
 }).superRefine((value, ctx) => {
+  if (!value.deliveryAddress && value.deliveryLatitude === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deliveryAddress'], message: 'Une adresse ou une position GPS est obligatoire.' });
+  }
   if ((value.deliveryLatitude === undefined) !== (value.deliveryLongitude === undefined)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
