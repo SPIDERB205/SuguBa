@@ -52,6 +52,10 @@ export default function App() {
   const [registering, setRegistering] = useState(false);
   const [name, setName] = useState('');
   const [detailQuantity, setDetailQuantity] = useState(1);
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryNeighborhood, setDeliveryNeighborhood] = useState('');
+  const [deliveryLatitude, setDeliveryLatitude] = useState<number | null>(null);
+  const [deliveryLongitude, setDeliveryLongitude] = useState<number | null>(null);
   const [deliveryNotes, setDeliveryNotes] = useState('');
   const [token, setToken] = useState('');
   const [user, setUser] = useState<User | null>(null);
@@ -117,6 +121,10 @@ export default function App() {
   const { checkout, submitting, uncertain, uncertainShop, setUncertain } = useCheckout({
     token,
     cart,
+    deliveryAddress,
+    deliveryNeighborhood,
+    deliveryLatitude,
+    deliveryLongitude,
     deliveryNotes,
     requireSession,
     setCart,
@@ -313,6 +321,10 @@ export default function App() {
         shopCount={shopCount}
         submitting={submitting}
         token={token}
+        deliveryAddress={deliveryAddress}
+        deliveryNeighborhood={deliveryNeighborhood}
+        deliveryLatitude={deliveryLatitude}
+        deliveryLongitude={deliveryLongitude}
         deliveryNotes={deliveryNotes}
         uncertain={uncertain}
         uncertainShop={uncertainShop}
@@ -320,7 +332,17 @@ export default function App() {
           item.variant.id === variantId ? { ...item, quantity: item.quantity + delta } : item
         ))}
         onRemove={(variantId) => setCart((current) => current.filter((item) => item.variant.id !== variantId))}
+        onDeliveryAddressChange={setDeliveryAddress}
+        onDeliveryNeighborhoodChange={setDeliveryNeighborhood}
         onDeliveryNotesChange={setDeliveryNotes}
+        onUseCurrentLocation={() => {
+          if (!navigator.geolocation) { setError('La géolocalisation n’est pas disponible sur cet appareil.'); return; }
+          navigator.geolocation.getCurrentPosition(
+            ({ coords }) => { setDeliveryLatitude(coords.latitude); setDeliveryLongitude(coords.longitude); setNotice('Position GPS ajoutée à la livraison.'); setError(''); },
+            () => setError('Position GPS non récupérée. Vous pouvez continuer en saisissant uniquement l’adresse.'),
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+          );
+        }}
         onCheckout={() => void checkout()}
         onViewOrders={() => setView('orders')}
         onResume={() => setUncertain(false)}
