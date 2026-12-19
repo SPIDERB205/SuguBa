@@ -138,7 +138,7 @@ export class OrdersService {
   async checkout(customerId: string, dto: CreateCheckoutDto) {
     const requestHash = createHash('sha256').update(JSON.stringify({
       paymentMethod: dto.paymentMethod,
-      deliveryAddress: dto.deliveryAddress.trim(),
+      deliveryAddress: dto.deliveryAddress?.trim() ?? '',
       deliveryNeighborhood: dto.deliveryNeighborhood?.trim() ?? '',
       deliveryLatitude: dto.deliveryLatitude ?? null,
       deliveryLongitude: dto.deliveryLongitude ?? null,
@@ -289,7 +289,7 @@ export class OrdersService {
           data: {
             customerId, idempotencyKey: dto.idempotencyKey, requestHash,
             paymentMethod: dto.paymentMethod,
-            deliveryAddress: dto.deliveryAddress.trim(),
+            deliveryAddress: dto.deliveryAddress?.trim() || null,
             deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
             deliveryLatitude: dto.deliveryLatitude ?? null,
             deliveryLongitude: dto.deliveryLongitude ?? null,
