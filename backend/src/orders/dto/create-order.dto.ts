@@ -57,8 +57,8 @@ export class CreateCheckoutDto {
   @IsOptional() @IsString()
   customerId?: string;
 
-  @IsString() @MinLength(5) @MaxLength(500)
-  deliveryAddress!: string;
+  @IsOptional() @IsString() @MinLength(5) @MaxLength(500)
+  deliveryAddress?: string;
 
   @IsOptional() @IsString() @MaxLength(120)
   deliveryNeighborhood?: string;
