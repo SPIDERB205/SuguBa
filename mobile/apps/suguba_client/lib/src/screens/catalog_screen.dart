@@ -31,6 +31,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         q: _submittedSearch,
         categoryId: _categoryId,
         neighborhood: _neighborhood,
+        region: '',
+        minPrice: null,
+        maxPrice: null,
+        sort: 'newest',
       )),
     );
     return Scaffold(

@@ -11,7 +11,16 @@ export class CatalogQueryDto {
   shopId?: string;
 
   @IsOptional() @IsString()
+  region?: string;
+
+  @IsOptional() @IsString()
   neighborhood?: string;
+
+  minPrice?: number;
+
+  maxPrice?: number;
+
+  sort?: 'newest' | 'price_asc' | 'price_desc';
 
   @IsOptional() @IsInt() @Min(1)
   page?: number = 1;

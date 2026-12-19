@@ -19,7 +19,15 @@ final apiClientProvider = Provider<ApiClient>(
   (ref) => ApiClient(baseUrl: apiBaseUrl),
 );
 
-typedef CatalogQuery = ({String q, String categoryId, String neighborhood});
+typedef CatalogQuery = ({
+  String q,
+  String categoryId,
+  String neighborhood,
+  String region,
+  double? minPrice,
+  double? maxPrice,
+  String sort,
+});
 
 final catalogProvider = FutureProvider.autoDispose
     .family<List<Product>, CatalogQuery>((ref, query) {
@@ -30,28 +38,20 @@ final catalogProvider = FutureProvider.autoDispose
           if (query.q.isNotEmpty) 'q': query.q,
           if (query.categoryId.isNotEmpty) 'categoryId': query.categoryId,
           if (query.neighborhood.isNotEmpty) 'neighborhood': query.neighborhood,
+          if (query.region.isNotEmpty) 'region': query.region,
+          if (query.minPrice != null) 'minPrice': query.minPrice,
+          if (query.maxPrice != null) 'maxPrice': query.maxPrice,
+          if (query.sort != 'newest') 'sort': query.sort,
           'inStockOnly': true,
         },
         parser: (data) {
           final items = (data as Map<String, dynamic>)['items'] as List;
-          var products = items
+          return items
               .map(
                 (item) =>
                     Product.fromJson(Map<String, dynamic>.from(item as Map)),
               )
-              .where(
-                (product) =>
-                    product.variants.any((variant) => variant.stockQty > 0),
-              )
               .toList();
-          if (query.neighborhood.isNotEmpty) {
-            products = products
-                .where(
-                  (product) => product.shop?.neighborhood == query.neighborhood,
-                )
-                .toList();
-          }
-          return products;
         },
       );
     });

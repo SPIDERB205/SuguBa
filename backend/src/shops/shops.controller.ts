@@ -34,6 +34,7 @@ import { diskStorage } from 'multer';
 import { randomUUID } from 'crypto';
 import { mkdirSync, existsSync, createReadStream, readFileSync, unlinkSync } from 'fs';
 import { join } from 'path';
+import { z } from 'zod';
 
 // Minimal Multer upload shape used by this controller; avoids relying on
 // the optional Express.Multer namespace augmentation during CI compilation.
@@ -44,6 +45,10 @@ interface UploadedShopDocumentFile {
   mimetype: string;
   size: number;
 }
+
+const notificationConsentSchema = z.object({
+  externalNotificationsConsent: z.boolean(),
+});
 
 @Controller('shops')
 @UseGuards(JwtAuthGuard)
@@ -96,6 +101,20 @@ export class ShopsController {
   @Get(':shopId/profile')
   managementProfile(@CurrentUser() user: RequestUser, @Param('shopId', ParseUUIDPipe) shopId: string) {
     return this.shopsService.managementProfile(user, shopId);
+  }
+
+  @Patch(':shopId/notification-preferences')
+  updateNotificationConsent(
+    @CurrentUser() user: RequestUser,
+    @Param('shopId', ParseUUIDPipe) shopId: string,
+    @Body(new ZodValidationPipe(notificationConsentSchema))
+    body: { externalNotificationsConsent: boolean },
+  ) {
+    return this.shopsService.updateNotificationConsent(
+      user,
+      shopId,
+      body.externalNotificationsConsent,
+    );
   }
 
   @Post(':shopId/members')

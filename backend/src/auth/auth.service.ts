@@ -69,7 +69,13 @@ export class AuthService {
 
     const shop = await this.prisma.shop.findFirst({
       where: { userId: user.id },
-      select: { id: true, name: true, isVerified: true, isPublished: true },
+      select: {
+        id: true,
+        name: true,
+        isVerified: true,
+        isPublished: true,
+        externalNotificationsConsent: true,
+      },
     });
     if (!shop) throw new UnauthorizedException('Aucun dossier marchand associé à ce compte.');
 
@@ -93,6 +99,7 @@ export class AuthService {
       accountStatus: user.status,
       isVerified: shop.isVerified,
       isPublished: shop.isPublished,
+      externalNotificationsConsent: shop.externalNotificationsConsent,
     };
   }
 

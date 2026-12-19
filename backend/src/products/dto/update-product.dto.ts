@@ -2,7 +2,10 @@
 
 export class UpdateProductDto {
   @IsOptional() @IsString() @MaxLength(120)
-  categoryId?: string;
+  categoryId?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(100)
+  shopCategoryId?: string | null;
 
   @IsOptional() @IsString() @Min(2)
   name?: string;

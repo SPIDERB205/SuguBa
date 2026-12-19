@@ -32,7 +32,10 @@ export class CreateProductDto {
   shopId?: string;
 
   @IsOptional() @IsString()
-  categoryId?: string;
+  categoryId?: string | null;
+
+  @IsOptional() @IsString()
+  shopCategoryId?: string | null;
 
   @IsString() @Min(2)
   name!: string;
@@ -77,7 +80,10 @@ export class ProductImageInputDto {
 
 export class UpdateProductDto {
   @IsOptional() @IsString()
-  categoryId?: string;
+  categoryId?: string | null;
+
+  @IsOptional() @IsString()
+  shopCategoryId?: string | null;
 
   @IsOptional() @IsString() @Min(2)
   name?: string;

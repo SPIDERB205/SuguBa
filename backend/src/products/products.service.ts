@@ -4,15 +4,18 @@ import {
   ForbiddenException,
   ConflictException,
   BadRequestException,
+  InternalServerErrorException,
 } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/types/request-user.type';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductVariantDto } from './dto/create-product-variant.dto';
 import { PERMISSIONS, assertShopPermission } from '../lib/permissions';
-import { isShopPublic, publicShopWhere } from '../common/shop-availability';
+import { isShopPublic, publicShopSelect, publicShopWhere } from '../common/shop-availability';
 import { validatePriceTiers } from '../common/bulk-pricing';
 
 @Injectable()
@@ -49,7 +52,7 @@ export class ProductsService {
         include: {
           variants: true,
           images: { orderBy: { position: 'asc' } },
-          shop: { include: { subscription: true } },
+          shop: { select: publicShopSelect },
           shopCategory: { select: { id: true, name: true } },
         },
         orderBy: { createdAt: 'desc' },
@@ -127,6 +130,7 @@ export class ProductsService {
           variants: true,
           images: { orderBy: { position: 'asc' } },
           category: true,
+          shopCategory: { select: { id: true, name: true } },
         },
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
@@ -145,23 +149,37 @@ export class ProductsService {
 
     return this.prisma.product.findMany({
       where: { shopId },
-      include: { variants: true, images: { orderBy: { position: 'asc' } } },
+      include: {
+        variants: true,
+        images: { orderBy: { position: 'asc' } },
+        shopCategory: { select: { id: true, name: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   async findById(user: RequestUser, id: string) {
+    const publicProduct = await this.prisma.product.findFirst({
+      where: { id, isPublished: true, shop: publicShopWhere() },
+      include: {
+        variants: true,
+        images: { orderBy: { position: 'asc' } },
+        category: true,
+        shop: { select: publicShopSelect },
+        shopCategory: { select: { id: true, name: true } },
+      },
+    });
+
+    if (publicProduct) return publicProduct;
+
     const product = await this.prisma.product.findUnique({
       where: { id },
       include: {
         variants: true,
         images: { orderBy: { position: 'asc' } },
         category: true,
-        shop: {
-          include: {
-            subscription: true,
-          },
-        },
+        shop: { include: { subscription: true } },
+        shopCategory: { select: { id: true, name: true } },
       },
     });
 
@@ -180,15 +198,8 @@ export class ProductsService {
     const shop = dto.shopId
       ? { id: dto.shopId }
       : await this.findAccessibleShop(user, PERMISSIONS.products.add_product);
-    if (dto.shopId) {
-      await assertShopPermission(this.prisma, user, dto.shopId, PERMISSIONS.products.add_product);
-    }
-    const shopWithProducts = await this.prisma.shop.findUnique({
-      where: { id: shop.id },
-      include: { subscription: true, products: true },
-    });
-
-    if (!shopWithProducts) throw new NotFoundException('Boutique introuvable.');
+    await assertShopPermission(this.prisma, user, shop.id, PERMISSIONS.products.add_product);
+    await this.assertProductCategories(shop.id, dto.categoryId, dto.shopCategoryId);
 
     const slugExists = await this.prisma.product.findFirst({
       where: { shopId: shop.id, slug: dto.slug },
@@ -210,38 +221,67 @@ export class ProductsService {
       }
     }
 
-    return this.prisma.product.create({
-      data: {
-        shopId: shop.id,
-        categoryId: dto.categoryId || null,
-        name: dto.name,
-        slug: dto.slug,
-        description: dto.description ?? null,
-        minOrderQty: dto.minOrderQty ?? 1,
-        isPublished: dto.isPublished ?? false,
-        variants: {
-          create: dto.variants.map((variant) => ({
-            size: variant.size || null,
-            color: variant.color || null,
-            sku: variant.sku || null,
-            price: new Prisma.Decimal(Number(variant.price)),
-            stockQty: variant.stockQty,
-            pricingMode: variant.pricingMode,
-            priceTiers: validatePriceTiers(new Prisma.Decimal(variant.price), variant.priceTiers ?? []),
-          })),
-        },
-        images: {
-          create: (dto.images ?? []).map((image) => ({
-            url: image.url,
-            position: image.position ?? 0,
-          })),
-        },
+    const data = {
+      shopId: shop.id,
+      categoryId: dto.categoryId ?? null,
+      shopCategoryId: dto.shopCategoryId ?? null,
+      name: dto.name,
+      slug: dto.slug,
+      description: dto.description ?? null,
+      minOrderQty: dto.minOrderQty ?? 1,
+      isPublished: dto.isPublished ?? false,
+      variants: {
+        create: dto.variants.map((variant) => ({
+          size: variant.size || null,
+          color: variant.color || null,
+          sku: variant.sku || null,
+          price: new Prisma.Decimal(Number(variant.price)),
+          stockQty: variant.stockQty,
+          pricingMode: variant.pricingMode,
+          priceTiers: validatePriceTiers(new Prisma.Decimal(variant.price), variant.priceTiers ?? []),
+        })),
       },
-      include: {
-        variants: true,
-        images: { orderBy: { position: 'asc' } },
+      images: {
+        create: (dto.images ?? []).map((image) => ({
+          url: image.url,
+          position: image.position ?? 0,
+        })),
       },
-    });
+    } satisfies Prisma.ProductUncheckedCreateInput;
+
+    return this.prisma.$transaction(async (tx) => {
+      const currentShop = await tx.shop.findUnique({
+        where: { id: shop.id },
+        select: {
+          isVerified: true,
+          subscription: { select: { maxProducts: true } },
+          _count: { select: { products: true } },
+        },
+      });
+
+      if (!currentShop) throw new NotFoundException('Boutique introuvable.');
+      if (dto.isPublished === true && !currentShop.isVerified) {
+        throw new BadRequestException('La boutique doit être vérifiée avant la publication de produits.');
+      }
+      if (
+        currentShop.subscription &&
+        currentShop._count.products >= currentShop.subscription.maxProducts
+      ) {
+        throw new ConflictException({
+          code: 'PRODUCT_LIMIT_REACHED',
+          message: 'La limite de produits de votre abonnement est atteinte.',
+        });
+      }
+
+      return tx.product.create({
+        data,
+        include: {
+          variants: true,
+          images: { orderBy: { position: 'asc' } },
+          shopCategory: { select: { id: true, name: true } },
+        },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async update(user: RequestUser, productId: string, dto: UpdateProductDto) {
@@ -252,7 +292,15 @@ export class ProductsService {
 
     if (!product) throw new NotFoundException('Produit introuvable.');
     await assertShopPermission(this.prisma, user, product.shopId, PERMISSIONS.products.change_product);
+    await this.assertProductCategories(
+      product.shopId,
+      dto.categoryId,
+      dto.shopCategoryId,
+    );
 
+    if (dto.isPublished === true && !product.shop.isVerified) {
+      throw new BadRequestException('La boutique doit être vérifiée avant la publication de produits.');
+    }
 
     if (dto.slug) {
       const slugExists = await this.prisma.product.findFirst({
@@ -266,15 +314,48 @@ export class ProductsService {
     return this.prisma.product.update({
       where: { id: productId },
       data: {
-        categoryId: dto.categoryId ?? undefined,
+        ...(dto.categoryId !== undefined && { categoryId: dto.categoryId }),
+        ...(dto.shopCategoryId !== undefined && {
+          shopCategoryId: dto.shopCategoryId,
+        }),
         name: dto.name,
         slug: dto.slug,
         description: dto.description,
         minOrderQty: dto.minOrderQty,
         isPublished: dto.isPublished,
       },
-      include: { variants: true, images: { orderBy: { position: 'asc' } } },
+      include: {
+        variants: true,
+        images: { orderBy: { position: 'asc' } },
+        shopCategory: { select: { id: true, name: true } },
+      },
     });
+  }
+
+  private async assertProductCategories(
+    shopId: string,
+    categoryId?: string | null,
+    shopCategoryId?: string | null,
+  ) {
+    if (categoryId != null) {
+      const category = await this.prisma.category.findUnique({
+        where: { id: categoryId },
+        select: { id: true },
+      });
+      if (!category) throw new NotFoundException('Catégorie introuvable.');
+    }
+
+    if (shopCategoryId != null) {
+      const category = await this.prisma.shopCategory.findFirst({
+        where: { id: shopCategoryId, shopId },
+        select: { id: true },
+      });
+      if (!category) {
+        throw new NotFoundException(
+          'Catégorie de boutique introuvable dans cette boutique.',
+        );
+      }
+    }
   }
 
   async remove(user: RequestUser, productId: string) {
@@ -286,7 +367,36 @@ export class ProductsService {
     if (!product) throw new NotFoundException('Produit introuvable.');
     await assertShopPermission(this.prisma, user, product.shopId, PERMISSIONS.products.delete_product);
 
-    await this.prisma.product.delete({ where: { id: productId } });
+    const result = await this.prisma.$transaction(async (tx) => {
+      const currentProduct = await tx.product.findUnique({
+        where: { id: productId },
+        select: {
+          isPublished: true,
+          images: { select: { url: true } },
+          _count: { select: { orderItems: true } },
+        },
+      });
+      if (!currentProduct) throw new NotFoundException('Produit introuvable.');
+
+      if (currentProduct._count.orderItems > 0) {
+        if (currentProduct.isPublished) {
+          await tx.product.update({
+            where: { id: productId },
+            data: { isPublished: false },
+          });
+        }
+        return { archived: true, imageUrls: [] as string[] };
+      }
+
+      await tx.product.delete({ where: { id: productId } });
+      return {
+        archived: false,
+        imageUrls: currentProduct.images.map((image) => image.url),
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    if (result.archived) return { ok: true, archived: true };
+    await this.deleteUnusedProductImageFiles(result.imageUrls);
     return { ok: true };
   }
 
@@ -371,12 +481,41 @@ export class ProductsService {
       throw new NotFoundException('Variante introuvable.');
     }
 
-    if (product.variants.length <= 1 && product.isPublished) {
-      throw new ConflictException('Impossible de supprimer la dernière variante d’un produit publié.');
-    }
+    const archived = await this.prisma.$transaction(async (tx) => {
+      const currentProduct = await tx.product.findUnique({
+        where: { id: productId },
+        select: {
+          isPublished: true,
+          _count: { select: { variants: true } },
+        },
+      });
+      if (!currentProduct) throw new NotFoundException('Produit introuvable.');
 
-    await this.prisma.productVariant.delete({ where: { id: variantId } });
-    return { ok: true };
+      const currentVariant = await tx.productVariant.findUnique({
+        where: { id: variantId },
+        select: { _count: { select: { orderItems: true } } },
+      });
+      if (!currentVariant) throw new NotFoundException('Variante introuvable.');
+
+      if (currentVariant._count.orderItems > 0) {
+        if (currentProduct.isPublished) {
+          await tx.product.update({
+            where: { id: productId },
+            data: { isPublished: false },
+          });
+        }
+        return true;
+      }
+
+      if (currentProduct._count.variants <= 1 && currentProduct.isPublished) {
+        throw new ConflictException('Impossible de supprimer la dernière variante d’un produit publié.');
+      }
+
+      await tx.productVariant.delete({ where: { id: variantId } });
+      return false;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    return archived ? { ok: true, archived: true } : { ok: true };
   }
 
   async addImage(user: RequestUser, productId: string, dto: { url: string; position?: number }) {
@@ -414,7 +553,7 @@ export class ProductsService {
       throw new NotFoundException('Image introuvable.');
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const imageUrlToDelete = await this.prisma.$transaction(async (tx) => {
       await tx.productImage.delete({ where: { id: imageId } });
       const remaining = await tx.productImage.findMany({
         where: { productId },
@@ -427,9 +566,75 @@ export class ProductsService {
           data: { position: index },
         });
       }
-    });
-
+      return image.url;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    await this.deleteUnusedProductImageFile(imageUrlToDelete);
     return { ok: true };
+  }
+
+  private async deleteUnusedProductImageFiles(urls: string[]) {
+    const results = await Promise.allSettled(
+      [...new Set(urls)].map((url) => this.deleteUnusedProductImageFile(url)),
+    );
+    const failures = results.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+    if (failures.length) {
+      throw new InternalServerErrorException(
+        `Le produit a été supprimé, mais le nettoyage de ${failures.length} fichier(s) image a échoué.`,
+        { cause: failures[0].reason },
+      );
+    }
+  }
+
+  private async deleteUnusedProductImageFile(url: string) {
+    const file = this.getLocalUploadFile(url);
+    if (!file) return;
+
+    const referencedImage = await this.prisma.productImage.findFirst({
+      where: { url: { contains: file.filename } },
+      select: { id: true },
+    });
+    if (referencedImage) return;
+
+    try {
+      await unlink(file.path);
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      ) {
+        return;
+      }
+      throw new InternalServerErrorException(
+        'L’image a été supprimée en base, mais son fichier local n’a pas pu être supprimé.',
+        { cause: error },
+      );
+    }
+  }
+
+  private getLocalUploadFile(url: string): { filename: string; path: string } | null {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return null;
+    }
+
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return null;
+
+    const pathSegments = parsedUrl.pathname.split('/');
+    const filename = pathSegments[pathSegments.length - 1];
+    if (
+      pathSegments[pathSegments.length - 2] !== 'uploads' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png|webp)$/i.test(filename)
+    ) {
+      return null;
+    }
+
+    return { filename, path: join(process.cwd(), 'uploads', filename) };
   }
 
 

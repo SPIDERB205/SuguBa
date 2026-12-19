@@ -18,6 +18,7 @@ import {
   updateCategorySchema,
 } from '../common/validation/schemas';
 import { ShopCategoriesService, CreateShopCategoryInput, UpdateShopCategoryInput } from './shop-categories.service';
+import { ParseCuidPipe } from './parse-cuid.pipe';
 
 @Controller('shops/:shopId/categories')
 @UseGuards(JwtAuthGuard)
@@ -44,7 +45,7 @@ export class ShopCategoriesController {
   @Patch(':id')
   async update(
     @Param('shopId', ParseUUIDPipe) shopId: string,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseCuidPipe) id: string,
     @CurrentUser() user: RequestUser,
     @Body(new ZodValidationPipe(updateCategorySchema)) dto: UpdateShopCategoryInput,
   ) {
@@ -54,7 +55,7 @@ export class ShopCategoriesController {
   @Delete(':id')
   async remove(
     @Param('shopId', ParseUUIDPipe) shopId: string,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseCuidPipe) id: string,
     @CurrentUser() user: RequestUser,
   ) {
     return this.shopCategoriesService.remove(shopId, id, user);

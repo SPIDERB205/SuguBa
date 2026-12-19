@@ -201,7 +201,8 @@ export const createVariantSchema = variantSchema;
 
 export const createProductSchema = z.object({
   shopId: objectIdSchema.optional(),
-  categoryId: objectIdSchema.optional().or(z.literal('')),
+  categoryId: objectIdSchema.optional().nullable(),
+  shopCategoryId: objectIdSchema.optional().nullable(),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).optional().or(z.literal('')),
   minOrderQty: z.coerce.number().int().min(1).default(1),
@@ -217,7 +218,8 @@ export const createProductSchema = z.object({
 });
 
 export const updateProductSchema = z.object({
-  categoryId: objectIdSchema.optional().nullable().or(z.literal('')),
+  categoryId: objectIdSchema.optional().nullable(),
+  shopCategoryId: objectIdSchema.optional().nullable(),
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().trim().max(500).optional().or(z.literal('')),
   minOrderQty: z.coerce.number().int().min(1).optional(),
@@ -342,16 +344,53 @@ export const publicShopQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+export const MAX_CATALOG_OFFSET = 10_000_000;
+
+const catalogPriceSchema = z.preprocess(
+  (value) =>
+    typeof value === 'string' && value.trim() === '' ? Number.NaN : value,
+  z.coerce.number().finite().nonnegative(),
+);
+
 export const catalogQuerySchema = z.object({
   q: z.string().trim().max(100).optional().or(z.literal('')),
   categoryId: objectIdSchema.optional(),
   shopId: objectIdSchema.optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  region: z.string().trim().max(100).optional().or(z.literal('')),
+  neighborhood: z.string().trim().max(100).optional().or(z.literal('')),
+  minPrice: catalogPriceSchema.optional(),
+  maxPrice: catalogPriceSchema.optional(),
+  sort: z.enum(['newest', 'price_asc', 'price_desc']).default('newest'),
+  page: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .refine(Number.isSafeInteger, 'Le numéro de page doit être un entier sûr.')
+    .default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   inStockOnly: z
     .preprocess((value) => value === 'true' || value === true, z.boolean())
     .optional()
     .default(false),
+}).superRefine((query, context) => {
+  if (
+    query.minPrice !== undefined &&
+    query.maxPrice !== undefined &&
+    query.minPrice > query.maxPrice
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['maxPrice'],
+      message: 'Le prix maximum doit être supérieur ou égal au prix minimum.',
+    });
+  }
+  if ((query.page - 1) * query.pageSize > MAX_CATALOG_OFFSET) {
+    context.addIssue({
+      code: 'custom',
+      path: ['page'],
+      message: 'La page demandée dépasse la limite de pagination autorisée.',
+    });
+  }
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;

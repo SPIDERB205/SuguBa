@@ -12,8 +12,97 @@ import { UpdateShopDto } from './dto/update-shop.dto';
 import { RequestUser } from '../common/types/request-user.type';
 import { PERMISSIONS, assertShopPermission, hasPermission } from '../lib/permissions';
 import { CreateShopMemberDto, UpdateShopMemberDto } from './dto/shop-member.dto';
-import { isShopPublic, publicShopWhere } from '../common/shop-availability';
+import { publicShopSelect, publicShopWhere } from '../common/shop-availability';
 import { NotificationDeliveryService } from '../notifications/notification-delivery.service';
+
+const publicShopWithProductsSelect = {
+  ...publicShopSelect,
+  products: {
+    where: { isPublished: true },
+    select: {
+      id: true,
+      shopId: true,
+      categoryId: true,
+      name: true,
+      slug: true,
+      description: true,
+      minOrderQty: true,
+      isPublished: true,
+      createdAt: true,
+      updatedAt: true,
+      shopCategoryId: true,
+      shopCategory: { select: { id: true, name: true } },
+      variants: true,
+    },
+  },
+} satisfies Prisma.ShopSelect;
+
+const internalShopWithProductsSelect = {
+  id: true,
+  userId: true,
+  name: true,
+  slug: true,
+  description: true,
+  logoUrl: true,
+  isPublished: true,
+  publishedAt: true,
+  publishedById: true,
+  createdAt: true,
+  updatedAt: true,
+  addressLandmark: true,
+  bannerUrl: true,
+  commune: true,
+  email: true,
+  isVerified: true,
+  verifiedAt: true,
+  verifiedById: true,
+  verificationReason: true,
+  latitude: true,
+  longitude: true,
+  neighborhood: true,
+  openingHours: true,
+  region: true,
+  returnPolicy: true,
+  sellerType: true,
+  shopPhone: true,
+  whatsappPhone: true,
+  externalNotificationsConsent: true,
+  externalNotificationsConsentAt: true,
+  lowStockThreshold: true,
+  subscription: true,
+  products: {
+    select: {
+      id: true,
+      shopId: true,
+      categoryId: true,
+      name: true,
+      slug: true,
+      description: true,
+      minOrderQty: true,
+      isPublished: true,
+      createdAt: true,
+      updatedAt: true,
+      shopCategoryId: true,
+      shopCategory: { select: { id: true, name: true } },
+      variants: true,
+    },
+  },
+} satisfies Prisma.ShopSelect;
+
+const ownerShopWithProductsSelect = {
+  ...internalShopWithProductsSelect,
+  payoutPhone: true,
+  payoutProvider: true,
+  merchantCode: true,
+  merchantCodeProvider: true,
+} satisfies Prisma.ShopSelect;
+
+function canViewSensitiveShopData(user: RequestUser | undefined, shopOwnerId: string): boolean {
+  if (user?.role === Role.ADMIN) {
+    return hasPermission(user, PERMISSIONS.wallets.manage_payout);
+  }
+  return user?.role === Role.MERCHANT && user.id === shopOwnerId;
+}
 
 @Injectable()
 export class ShopsService {
@@ -88,16 +177,56 @@ export class ShopsService {
       ];
     }
 
+    let ownerShopIds: Set<string> | undefined;
+    if (query.onlyPublished === false && !isAdmin) {
+      const candidates = user?.id
+        ? await this.prisma.shop.findMany({ where, select: { id: true, userId: true } })
+        : [];
+      const permittedShopIds: string[] = [];
+      ownerShopIds = new Set<string>();
+      for (const shop of candidates) {
+        try {
+          await assertShopPermission(this.prisma, user, shop.id, PERMISSIONS.shops.view_shop);
+          permittedShopIds.push(shop.id);
+          if (user?.role === Role.MERCHANT && shop.userId === user.id) ownerShopIds.add(shop.id);
+        } catch (error) {
+          if (!(error instanceof ForbiddenException)) throw error;
+        }
+      }
+      where.id = { in: permittedShopIds };
+    }
+
+    const internal = query.onlyPublished === false;
     const [items, total] = await Promise.all([
       this.prisma.shop.findMany({
         where,
-        include: { subscription: true, products: { include: { variants: true } } },
+        select: internal
+          ? isAdmin && hasPermission(user, PERMISSIONS.wallets.manage_payout)
+            ? ownerShopWithProductsSelect
+            : internalShopWithProductsSelect
+          : publicShopWithProductsSelect,
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
       }),
       this.prisma.shop.count({ where }),
     ]);
+
+    if (internal && ownerShopIds?.size) {
+      const ownerIdsOnPage = items
+        .filter((shop) => ownerShopIds.has(shop.id))
+        .map((shop) => shop.id);
+      if (ownerIdsOnPage.length) {
+        const ownerShops = await this.prisma.shop.findMany({
+          where: { id: { in: ownerIdsOnPage } },
+          select: ownerShopWithProductsSelect,
+        });
+        const ownerShopById = new Map(ownerShops.map((shop) => [shop.id, shop]));
+        for (let index = 0; index < items.length; index += 1) {
+          items[index] = ownerShopById.get(items[index].id) ?? items[index];
+        }
+      }
+    }
 
     return {
       items,
@@ -110,7 +239,7 @@ export class ShopsService {
   async findByUserId(userId: string) {
     const shop = await this.prisma.shop.findFirst({
       where: { userId },
-      include: { subscription: true, products: { include: { variants: true } } },
+      select: ownerShopWithProductsSelect,
     });
 
     if (!shop) {
@@ -121,20 +250,40 @@ export class ShopsService {
   }
 
   async findById(user: RequestUser, id: string) {
-    const shop = await this.prisma.shop.findUnique({
-      where: { id },
-      include: { subscription: true, products: { include: { variants: true } } },
+    const publicShop = await this.prisma.shop.findFirst({
+      where: { id, ...publicShopWhere() },
+      select: { ...publicShopWithProductsSelect, userId: true },
     });
 
+    if (publicShop) {
+      const isOwnerOrAdmin = canViewSensitiveShopData(user, publicShop.userId);
+      if (!isOwnerOrAdmin) {
+        const { userId: _userId, ...publicDetails } = publicShop;
+        return publicDetails;
+      }
+      await assertShopPermission(this.prisma, user, id, PERMISSIONS.shops.view_shop);
+      return this.prisma.shop.findUniqueOrThrow({
+        where: { id },
+        select: ownerShopWithProductsSelect,
+      });
+    }
+
+    const shop = await this.prisma.shop.findUnique({
+      where: { id },
+      select: { id: true, userId: true },
+    });
     if (!shop) {
       throw new NotFoundException('Boutique introuvable.');
     }
 
-    if (!isShopPublic(shop)) {
-      await assertShopPermission(this.prisma, user, id, PERMISSIONS.shops.view_shop);
-    }
+    await assertShopPermission(this.prisma, user, id, PERMISSIONS.shops.view_shop);
 
-    return shop;
+    return this.prisma.shop.findUniqueOrThrow({
+      where: { id },
+      select: canViewSensitiveShopData(user, shop.userId)
+        ? ownerShopWithProductsSelect
+        : internalShopWithProductsSelect,
+    });
   }
 
   async stockAlerts(user: RequestUser, shopId: string, page: number, limit: number) {
@@ -166,6 +315,41 @@ export class ShopsService {
         id: true, name: true, description: true, region: true, neighborhood: true,
         shopPhone: true, whatsappPhone: true, openingHours: true, returnPolicy: true,
         lowStockThreshold: true,
+      },
+    });
+  }
+
+  async updateNotificationConsent(user: RequestUser, shopId: string, enabled: boolean) {
+    const onboardingUser = user as RequestUser & {
+      onboarding?: boolean;
+      onboardingShopId?: string;
+    };
+
+    if (onboardingUser.onboarding) {
+      if (onboardingUser.onboardingShopId !== shopId) {
+        throw new ForbiddenException('Accès limité à votre dossier marchand.');
+      }
+    } else {
+      const shop = await this.prisma.shop.findUnique({
+        where: { id: shopId },
+        select: { userId: true },
+      });
+      if (!shop) throw new NotFoundException('Boutique introuvable.');
+      if (shop.userId !== user.id) {
+        throw new ForbiddenException('Seul le propriétaire peut modifier ce consentement.');
+      }
+    }
+
+    return this.prisma.shop.update({
+      where: { id: shopId },
+      data: {
+        externalNotificationsConsent: enabled,
+        externalNotificationsConsentAt: enabled ? new Date() : null,
+      },
+      select: {
+        id: true,
+        externalNotificationsConsent: true,
+        externalNotificationsConsentAt: true,
       },
     });
   }
@@ -236,6 +420,19 @@ export class ShopsService {
     const isAdmin = currentUser.role === Role.ADMIN;
     await assertShopPermission(this.prisma, currentUser, shopId, PERMISSIONS.shops.change_shop);
 
+    const hasFinancialChanges = [
+      dto.payoutPhone,
+      dto.payoutProvider,
+      dto.merchantCode,
+      dto.merchantCodeProvider,
+    ].some((value) => value !== undefined);
+    const canManageFinancialData = isAdmin
+      ? hasPermission(currentUser, PERMISSIONS.wallets.manage_payout)
+      : currentUser.role === Role.MERCHANT && shop.userId === currentUser.id;
+    if (hasFinancialChanges && !canManageFinancialData) {
+      throw new ForbiddenException('Seul le propriétaire ou un administrateur autorisé peut modifier les données financières.');
+    }
+
     const canModerateShop = isAdmin && hasPermission(currentUser, PERMISSIONS.shops.verify_shop);
     if ((dto.isVerified !== undefined || dto.isPublished !== undefined) && !canModerateShop) {
       throw new ForbiddenException('Seul un administrateur autorisé peut vérifier ou publier une boutique.');
@@ -286,11 +483,24 @@ export class ShopsService {
       lowStockThreshold: dto.lowStockThreshold,
     };
 
-    return this.prisma.shop.update({
+    const updatedShop = await this.prisma.shop.update({
       where: { id: shopId },
       data,
       include: { subscription: true },
     });
+
+    if (canManageFinancialData) {
+      return updatedShop;
+    }
+
+    const {
+      payoutPhone: _payoutPhone,
+      payoutProvider: _payoutProvider,
+      merchantCode: _merchantCode,
+      merchantCodeProvider: _merchantCodeProvider,
+      ...shopWithoutFinancialData
+    } = updatedShop;
+    return shopWithoutFinancialData;
   }
 
   async deactivate(shopId: string) {
@@ -525,7 +735,10 @@ export class ShopsService {
 
       const shop = await tx.shop.findUnique({
         where: { id: shopId },
-        select: { userId: true },
+        select: {
+          userId: true,
+          subscription: { select: { maxAgents: true } },
+        },
       });
       if (shop?.userId === memberUser.id) {
         throw new BadRequestException('Le propriétaire ne peut pas être ajouté comme agent.');
@@ -534,6 +747,18 @@ export class ShopsService {
       const existingMember = await tx.shopMember.findUnique({
         where: { shopId_userId: { shopId, userId: memberUser.id } },
       });
+
+      if (shop?.subscription && !existingMember?.isActive) {
+        const activeAgentCount = await tx.shopMember.count({
+          where: { shopId, isActive: true },
+        });
+        if (activeAgentCount >= shop.subscription.maxAgents) {
+          throw new ConflictException({
+            code: 'AGENT_LIMIT_REACHED',
+            message: 'La limite d’agents de votre abonnement est atteinte.',
+          });
+        }
+      }
 
       return tx.shopMember.upsert({
         where: { shopId_userId: { shopId, userId: memberUser.id } },
@@ -555,7 +780,7 @@ export class ShopsService {
           user: { select: { id: true, name: true, phone: true, photoUrl: true } },
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async updateMember(
@@ -572,6 +797,24 @@ export class ShopsService {
         throw new NotFoundException('Agent introuvable dans cette boutique.');
       }
 
+      if (dto.isActive === true && !member.isActive) {
+        const shop = await tx.shop.findUnique({
+          where: { id: shopId },
+          select: { subscription: { select: { maxAgents: true } } },
+        });
+        if (shop?.subscription) {
+          const activeAgentCount = await tx.shopMember.count({
+            where: { shopId, isActive: true },
+          });
+          if (activeAgentCount >= shop.subscription.maxAgents) {
+            throw new ConflictException({
+              code: 'AGENT_LIMIT_REACHED',
+              message: 'La limite d’agents de votre abonnement est atteinte.',
+            });
+          }
+        }
+      }
+
       return tx.shopMember.update({
         where: { id: member.id },
         data: dto,
@@ -579,7 +822,7 @@ export class ShopsService {
           user: { select: { id: true, name: true, phone: true, photoUrl: true } },
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async removeMember(currentUser: RequestUser, shopId: string, memberId: string) {

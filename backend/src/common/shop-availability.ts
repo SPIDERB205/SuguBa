@@ -13,3 +13,19 @@ export function isShopPublic(shop: ShopAvailability, _now = new Date()): boolean
 export function publicShopWhere(_now = new Date()): Prisma.ShopWhereInput {
   return { isPublished: true, isVerified: true };
 }
+
+export const publicShopSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  description: true,
+  logoUrl: true,
+  bannerUrl: true,
+  neighborhood: true,
+  region: true,
+  isVerified: true,
+  shopPhone: true,
+  whatsappPhone: true,
+  openingHours: true,
+  returnPolicy: true,
+} satisfies Prisma.ShopSelect;
