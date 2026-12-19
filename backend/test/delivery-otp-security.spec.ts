@@ -339,4 +339,75 @@ describe('Delivery OTP security', () => {
     expect(deliveredOrderUpdate).not.toHaveBeenCalled();
     expect(auditCreate).not.toHaveBeenCalled();
   });
+
+  it('refuses to confirm a COD handover when the order is already marked paid', async () => {
+    const order = makeOrder({
+      paidAt: new Date(),
+      deliveryOtpHash: hashOtp('order-1', '123456'),
+      deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const verifiedOrder = { ...order, deliveryOtpVerifiedAt: new Date() };
+    const verifyUpdate = jest.fn().mockResolvedValue({ count: 1 });
+    const orderUpdate = jest.fn();
+    const auditCreate = jest.fn();
+    const tx = {
+      order: {
+        updateMany: verifyUpdate,
+        findUnique: jest.fn().mockResolvedValue(verifiedOrder),
+        update: orderUpdate,
+      },
+      orderAudit: { create: auditCreate },
+    };
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(order), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to release a mobile-money delivery without an active held commission', async () => {
+    const order = makeOrder({
+      paymentMethod: 'MOBILE_MONEY',
+      paidAt: new Date(),
+      deliveryOtpHash: hashOtp('order-1', '123456'),
+      deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const verifiedOrder = { ...order, deliveryOtpVerifiedAt: new Date() };
+    const orderUpdate = jest.fn();
+    const commissionFind = jest.fn().mockResolvedValue(null);
+    const tx = {
+      order: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue(verifiedOrder),
+        update: orderUpdate,
+      },
+      orderCommission: { findUnique: commissionFind },
+      orderAudit: { create: jest.fn() },
+      merchantWallet: { findUnique: jest.fn() },
+      ledgerEntry: { create: jest.fn() },
+    };
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(order), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(commissionFind).toHaveBeenCalledWith({ where: { orderId: 'order-1' } });
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(tx.merchantWallet.findUnique).not.toHaveBeenCalled();
+    expect(tx.ledgerEntry.create).not.toHaveBeenCalled();
+  });
 });
