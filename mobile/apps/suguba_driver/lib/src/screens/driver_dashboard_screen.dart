@@ -414,9 +414,11 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
       );
       await _load();
       await widget.onChanged();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Livraison démarrée.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Livraison démarrée.')),
+        );
+      }
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
     } finally {
@@ -459,9 +461,11 @@ class _DriverDeliveryDetailScreenState extends ConsumerState<DriverDeliveryDetai
       );
       await _load();
       await widget.onChanged();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Livraison confirmée.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Livraison confirmée.')),
+        );
+      }
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
     } finally {
