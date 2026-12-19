@@ -34,6 +34,21 @@ type CartSectionProps = {
   onLogin: () => void;
 };
 
+function PaymentMark({ code }: { code: 'CASH_ON_DELIVERY' | CheckoutPaymentProvider }) {
+  if (code === 'CASH_ON_DELIVERY') {
+    return <span className="payment-mark payment-mark-cash" aria-hidden="true">
+      <svg viewBox="0 0 32 32" role="presentation"><rect x="3" y="8" width="26" height="17" rx="3" /><circle cx="16" cy="16.5" r="4.5" /><path d="M7 12h2m14 0h2M7 21h2m14 0h2" /></svg>
+    </span>;
+  }
+  const marks = {
+    ORANGE_MONEY: { text: 'OM', className: 'payment-mark-orange' },
+    MOOV_MONEY: { text: 'M', className: 'payment-mark-moov' },
+    WAVE: { text: 'W', className: 'payment-mark-wave' },
+  } as const;
+  const mark = marks[code];
+  return <span className={`payment-mark ${mark.className}`} aria-hidden="true">{mark.text}</span>;
+}
+
 const PROVIDERS: Array<{ code: CheckoutPaymentProvider; label: string }> = [
   { code: 'ORANGE_MONEY', label: 'Orange Money' },
   { code: 'MOOV_MONEY', label: 'Moov Money' },
@@ -129,20 +144,24 @@ export default function CartSection({
             <textarea maxLength={1000} value={deliveryNotes} disabled={submitting} placeholder="Appeler à l’arrivée, couleur du portail…" onChange={(event) => onDeliveryNotesChange(event.target.value)} />
           </label>
 
-          <fieldset className="field">
+          <fieldset className="field payment-methods">
             <legend>Moyen de paiement *</legend>
-            <label>
-              <input type="radio" name="checkout-payment" checked={paymentChoice === 'CASH_ON_DELIVERY'} onChange={() => setPaymentChoice('CASH_ON_DELIVERY')} />
-              Espèces à la livraison
+            <label className={`payment-method-option ${paymentChoice === 'CASH_ON_DELIVERY' ? 'selected' : ''}`}>
+              <input type="radio" name="checkout-payment" value="CASH_ON_DELIVERY" checked={paymentChoice === 'CASH_ON_DELIVERY'} onChange={() => setPaymentChoice('CASH_ON_DELIVERY')} />
+              <PaymentMark code="CASH_ON_DELIVERY" />
+              <span className="payment-method-copy"><strong>Espèces à la livraison</strong><small>Paiement directement au livreur</small></span>
             </label>
             {PROVIDERS.map((provider) => {
               const configured = paymentOperators.find((operator) => operator.code === provider.code);
-              return <label key={provider.code}>
+              const enabled = Boolean(configured?.enabled && configured.phone);
+              return <label key={provider.code} className={`payment-method-option ${paymentChoice === provider.code ? 'selected' : ''} ${!enabled ? 'unavailable' : ''}`}>
                 <input type="radio" name="checkout-payment" value={provider.code}
-                  checked={paymentChoice === provider.code} disabled={!configured?.enabled || !configured.phone}
+                  checked={paymentChoice === provider.code} disabled={!enabled}
                   onChange={() => setPaymentChoice(provider.code)} />
-                {provider.label}
-                {!configured?.enabled && <small className="muted"> — configuration non disponible pour le moment</small>}
+                <PaymentMark code={provider.code} />
+                <span className="payment-method-copy"><strong>{provider.label}</strong>
+                  <small>{enabled ? 'Paiement mobile avec vérification manuelle' : 'Bientôt disponible'}</small>
+                </span>
               </label>;
             })}
             {!paymentOperators.length && <p className="muted">Chargement des opérateurs ou instructions de paiement non configurées.</p>}
