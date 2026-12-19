@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import type { CartLine, View } from '../types/marketplace';
 import { lineTotal, money, variantLabel } from '../utils/marketplace';
+import type { CheckoutPaymentProvider, PaymentOperator, PaymentStep } from '../hooks/useCheckout';
 
 type CartSectionProps = {
   view: View;
@@ -15,6 +17,9 @@ type CartSectionProps = {
   deliveryNotes: string;
   uncertain: boolean;
   uncertainShop: string;
+  paymentOperators: PaymentOperator[];
+  paymentStep: PaymentStep | null;
+  paymentSubmitting: boolean;
   onQuantityChange: (variantId: string, delta: number) => void;
   onRemove: (variantId: string) => void;
   onDeliveryAddressChange: (value: string) => void;
@@ -22,44 +27,70 @@ type CartSectionProps = {
   onDeliveryNotesChange: (value: string) => void;
   onUseCurrentLocation: () => void;
   onClearLocation: () => void;
-  onCheckout: () => void;
+  onCheckout: (paymentMethod: 'CASH_ON_DELIVERY' | 'MOBILE_MONEY', provider?: CheckoutPaymentProvider) => void;
+  onSubmitPayment: (input: { payerPhone: string; transactionReference: string; proof: File }) => void;
   onViewOrders: () => void;
   onResume: () => void;
   onLogin: () => void;
 };
 
+const PROVIDERS: Array<{ code: CheckoutPaymentProvider; label: string }> = [
+  { code: 'ORANGE_MONEY', label: 'Orange Money' },
+  { code: 'MOOV_MONEY', label: 'Moov Money' },
+  { code: 'WAVE', label: 'Wave' },
+];
+
 export default function CartSection({
-  view,
-  cart,
-  total,
-  shopCount,
-  submitting,
-  token,
-  deliveryAddress,
-  deliveryNeighborhood,
-  deliveryLatitude,
-  deliveryLongitude,
-  deliveryNotes,
-  uncertain,
-  uncertainShop,
-  onQuantityChange,
-  onRemove,
-  onDeliveryAddressChange,
-  onDeliveryNeighborhoodChange,
-  onDeliveryNotesChange,
-  onUseCurrentLocation,
-  onClearLocation,
-  onCheckout,
-  onViewOrders,
-  onResume,
-  onLogin,
+  view, cart, total, shopCount, submitting, token,
+  deliveryAddress, deliveryNeighborhood, deliveryLatitude, deliveryLongitude, deliveryNotes,
+  uncertain, uncertainShop, paymentOperators, paymentStep, paymentSubmitting,
+  onQuantityChange, onRemove, onDeliveryAddressChange, onDeliveryNeighborhoodChange,
+  onDeliveryNotesChange, onUseCurrentLocation, onClearLocation, onCheckout, onSubmitPayment,
+  onViewOrders, onResume, onLogin,
 }: CartSectionProps) {
+  const [paymentMethod, setPaymentMethod] = useState<'CASH_ON_DELIVERY' | 'MOBILE_MONEY'>('CASH_ON_DELIVERY');
+  const [paymentProvider, setPaymentProvider] = useState<CheckoutPaymentProvider>('ORANGE_MONEY');
+  const [payerPhone, setPayerPhone] = useState('');
+  const [transactionReference, setTransactionReference] = useState('');
+  const [proof, setProof] = useState<File | null>(null);
+  const hasGps = deliveryLatitude !== null && deliveryLongitude !== null;
+  const selectedOperator = paymentOperators.find((operator) => operator.code === paymentProvider);
   if (view !== 'cart') return null;
 
   return (
     <main className="section-block">
       <div className="section-head"><div><p className="eyebrow">Votre sélection</p><h3>Panier</h3></div></div>
-      {cart.length === 0 ? <p>Votre panier est vide.</p> : (
+
+      {paymentStep && (
+        <section className="settings-card" aria-labelledby="payment-proof-title">
+          <h3 id="payment-proof-title">Terminer le paiement {paymentStep.operator.label}</h3>
+          <p>Montant à transférer : <strong>{money(paymentStep.amount)}</strong></p>
+          <p>Envoyez le montant au numéro : <strong>{paymentStep.operator.phone}</strong></p>
+          {paymentStep.operator.holderName && <p>Nom du bénéficiaire : <strong>{paymentStep.operator.holderName}</strong></p>}
+          <p>{paymentStep.instructions}</p>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            if (!proof || payerPhone.trim().length < 8 || transactionReference.trim().length < 4) return;
+            onSubmitPayment({ payerPhone, transactionReference, proof });
+          }}>
+            <label className="field">Numéro utilisé pour le transfert *
+              <input required minLength={8} maxLength={20} value={payerPhone} onChange={(event) => setPayerPhone(event.target.value)} placeholder="Ex. : 70 00 00 00" />
+            </label>
+            <label className="field">Référence de la transaction *
+              <input required minLength={4} maxLength={100} value={transactionReference} onChange={(event) => setTransactionReference(event.target.value)} />
+            </label>
+            <label className="field">Capture ou reçu du paiement * (JPG, PNG, WebP ou PDF, 5 Mo maximum)
+              <input required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setProof(event.target.files?.[0] ?? null)} />
+            </label>
+            <button className="primary-button" type="submit" disabled={paymentSubmitting || !proof}>
+              {paymentSubmitting ? 'Envoi en cours…' : 'Envoyer la preuve de paiement'}
+            </button>
+          </form>
+          <p className="muted">La commande restera en attente jusqu’à la vérification de votre paiement par SuguBa.</p>
+        </section>
+      )}
+
+      {cart.length === 0 ? <p>{paymentStep ? 'Votre commande est créée. Terminez le paiement ci-dessus.' : 'Votre panier est vide.'}</p> : (
         <>
           <div className="cart-list">
             {cart.map((line) => (
@@ -78,25 +109,52 @@ export default function CartSection({
             ))}
           </div>
           <p className="cart-total">Total indicatif : <strong>{money(total)}</strong></p>
-          <p className="muted">Les prix et stocks seront vérifiés lors de la commande. En cas de changement, retirez les articles concernés et ajoutez-les à nouveau après actualisation du catalogue. Paiement à la livraison.</p>
-          <label className="field">Adresse de livraison *
-            <textarea required minLength={5} maxLength={500} value={deliveryAddress} disabled={submitting} placeholder="Rue, porte, repère et indications pour trouver le client" onChange={(event) => onDeliveryAddressChange(event.target.value)} />
+          <p className="muted">Les prix et stocks seront vérifiés lors de la commande.</p>
+
+          <label className="field">Adresse de livraison {hasGps ? '(facultative avec GPS)' : '*' }
+            <textarea required={!hasGps} minLength={hasGps ? undefined : 5} maxLength={500} value={deliveryAddress} disabled={submitting}
+              placeholder={hasGps ? 'Vous pouvez ajouter un repère ou laisser vide : votre position GPS sera utilisée.' : 'Rue, porte, repère et indications pour trouver le client'}
+              onChange={(event) => onDeliveryAddressChange(event.target.value)} />
           </label>
           <label className="field">Quartier / commune (facultatif)
             <input maxLength={120} value={deliveryNeighborhood} disabled={submitting} placeholder="Ex. : ACI 2000, Bamako" onChange={(event) => onDeliveryNeighborhoodChange(event.target.value)} />
           </label>
           <div className="field">
-            <button type="button" className="secondary-button" disabled={submitting} onClick={onUseCurrentLocation}>Ajouter ma position GPS (facultatif)</button>
-            {deliveryLatitude !== null && deliveryLongitude !== null && <div className="muted">
-              <small>Position enregistrée : {deliveryLatitude.toFixed(6)}, {deliveryLongitude.toFixed(6)}</small>
+            <button type="button" className="secondary-button" disabled={submitting} onClick={onUseCurrentLocation}>Partager ma position GPS</button>
+            {hasGps && <div className="muted">
+              <small>Position enregistrée : {deliveryLatitude!.toFixed(6)}, {deliveryLongitude!.toFixed(6)}</small>
               <button type="button" className="text-button" disabled={submitting} onClick={onClearLocation}>Retirer le point GPS</button>
             </div>}
           </div>
           <label className="field">Instructions complémentaires (facultatif)
             <textarea maxLength={1000} value={deliveryNotes} disabled={submitting} placeholder="Appeler à l’arrivée, couleur du portail…" onChange={(event) => onDeliveryNotesChange(event.target.value)} />
           </label>
-          {shopCount > 1 && <p className="muted">Votre panier sera regroupé dans un seul checkout, avec une commande par boutique et la même adresse de livraison.</p>}
-          {token && <button className="primary-button" type="button" disabled={submitting || uncertain || deliveryAddress.trim().length < 5} onClick={onCheckout}>
+
+          <fieldset className="field">
+            <legend>Moyen de paiement *</legend>
+            <label><input type="radio" name="checkout-payment" checked={paymentMethod === 'CASH_ON_DELIVERY'} onChange={() => setPaymentMethod('CASH_ON_DELIVERY')} /> Espèces à la livraison</label>
+            <label><input type="radio" name="checkout-payment" checked={paymentMethod === 'MOBILE_MONEY'} onChange={() => setPaymentMethod('MOBILE_MONEY')} /> Mobile Money</label>
+          </fieldset>
+          {paymentMethod === 'MOBILE_MONEY' && (
+            <fieldset className="field">
+              <legend>Choisissez votre opérateur *</legend>
+              {PROVIDERS.map((provider) => {
+                const configured = paymentOperators.find((operator) => operator.code === provider.code);
+                return <label key={provider.code}>
+                  <input type="radio" name="checkout-provider" value={provider.code}
+                    checked={paymentProvider === provider.code} disabled={!configured?.enabled || !configured.phone}
+                    onChange={() => setPaymentProvider(provider.code)} />
+                  {provider.label}
+                  {!configured?.enabled && <small className="muted"> — configuration non disponible pour le moment</small>}
+                </label>;
+              })}
+              {!paymentOperators.length && <p className="muted">Chargement des opérateurs ou instructions de paiement non configurées.</p>}
+            </fieldset>
+          )}
+          {shopCount > 1 && <p className="muted">Votre panier sera regroupé dans un seul checkout, avec une commande par boutique et la même destination.</p>}
+          {token && <button className="primary-button" type="button"
+            disabled={submitting || uncertain || (!hasGps && deliveryAddress.trim().length < 5) || (paymentMethod === 'MOBILE_MONEY' && (!selectedOperator?.enabled || !selectedOperator.phone))}
+            onClick={() => onCheckout(paymentMethod, paymentMethod === 'MOBILE_MONEY' ? paymentProvider : undefined)}>
             {submitting ? 'Validation en cours…' : 'Valider la commande'}
           </button>}
         </>
