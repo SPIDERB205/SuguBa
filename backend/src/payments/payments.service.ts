@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { OrdersService } from '../orders/orders.service';
 import { notifyShopMembers } from '../notifications/notifications.service';
 import { PERMISSIONS } from '../lib/permissions';
 import { calculateCommission } from '../commissions/commission-calculator.service';
@@ -19,6 +20,7 @@ export class PaymentsService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly ordersService: OrdersService,
     @Inject(PAYMENT_ADAPTERS) adapters: PaymentProviderAdapter[],
   ) {
     this.adapters = new Map(adapters.map((adapter) => [adapter.provider, adapter]));
@@ -416,6 +418,7 @@ export class PaymentsService {
         const paidOrder = await this.prisma.order.findUnique({
           where: { id: paymentRecord.orderId }, select: { id: true, shopId: true },
         });
+        await this.ordersService.suggestDriverForOrder(paymentRecord.orderId);
         if (paidOrder) await notifyShopMembers(this.prisma, paidOrder.shopId, PERMISSIONS.wallets.view_transactions, {
           type: 'PAYMENT_CONFIRMED', title: 'Paiement confirmé',
           message: `Le paiement de la commande ${paidOrder.id.slice(0, 8)} a été confirmé.`, link: '/orders',
@@ -424,6 +427,7 @@ export class PaymentsService {
         const children = await this.prisma.order.findMany({
           where: { orderGroupId: paymentRecord.orderGroupId }, select: { id: true, shopId: true },
         });
+        for (const child of children) await this.ordersService.suggestDriverForOrder(child.id);
         for (const child of children) await notifyShopMembers(this.prisma, child.shopId, PERMISSIONS.wallets.view_transactions, {
           type: 'PAYMENT_CONFIRMED', title: 'Paiement confirmé',
           message: `Le paiement de la commande ${child.id.slice(0, 8)} a été confirmé.`, link: '/orders',
