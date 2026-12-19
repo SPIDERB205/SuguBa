@@ -138,6 +138,10 @@ export class OrdersService {
   async checkout(customerId: string, dto: CreateCheckoutDto) {
     const requestHash = createHash('sha256').update(JSON.stringify({
       paymentMethod: dto.paymentMethod,
+      deliveryAddress: dto.deliveryAddress.trim(),
+      deliveryNeighborhood: dto.deliveryNeighborhood?.trim() ?? '',
+      deliveryLatitude: dto.deliveryLatitude ?? null,
+      deliveryLongitude: dto.deliveryLongitude ?? null,
       notes: dto.notes?.trim() ?? '',
       promoCode: dto.promoCode?.trim().toUpperCase() ?? '',
       items: dto.items,
@@ -284,7 +288,12 @@ export class OrdersService {
         const createdGroup = await tx.orderGroup.create({
           data: {
             customerId, idempotencyKey: dto.idempotencyKey, requestHash,
-            paymentMethod: dto.paymentMethod, subtotalProducts: subtotal,
+            paymentMethod: dto.paymentMethod,
+            deliveryAddress: dto.deliveryAddress.trim(),
+            deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
+            deliveryLatitude: dto.deliveryLatitude ?? null,
+            deliveryLongitude: dto.deliveryLongitude ?? null,
+            subtotalProducts: subtotal,
             discountAmount: new Prisma.Decimal(promotion?.discountAmount ?? 0),
             totalAmount: subtotal.sub(promotion?.discountAmount ?? 0),
           },
@@ -297,7 +306,12 @@ export class OrdersService {
           const order = await tx.order.create({
             data: {
               customerId, orderGroupId: createdGroup.id, shopId,
-              paymentMethod: dto.paymentMethod, notes: dto.notes?.trim() || null,
+              paymentMethod: dto.paymentMethod,
+              deliveryAddress: dto.deliveryAddress.trim(),
+              deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
+              deliveryLatitude: dto.deliveryLatitude ?? null,
+              deliveryLongitude: dto.deliveryLongitude ?? null,
+              notes: dto.notes?.trim() || null,
               subtotalProducts: shopSubtotal, discountAmount: shopDiscount,
               deliveryFee: new Prisma.Decimal(0), totalAmount: shopSubtotal.sub(shopDiscount),
               status: OrderStatus.PENDING,
@@ -521,6 +535,10 @@ export class OrdersService {
           shopId: dto.shopId,
           paymentMethod: dto.paymentMethod,
           paymentReference: dto.paymentReference || null,
+          deliveryAddress: dto.deliveryAddress?.trim() || null,
+          deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
+          deliveryLatitude: dto.deliveryLatitude ?? null,
+          deliveryLongitude: dto.deliveryLongitude ?? null,
           notes: dto.notes || null,
           subtotalProducts: total,
           discountAmount: new Prisma.Decimal(promotion?.discountAmount ?? 0),
