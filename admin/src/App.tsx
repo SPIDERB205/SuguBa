@@ -1178,7 +1178,7 @@ function App() {
         {section === 'orders' && (
           <OrdersModule
             search={search}
-            canAssignDriver={currentUser.permissions.includes('orders.assign_driver') && currentUser.role === 'ADMIN' && currentUser.permissions.includes('users.view_user')}
+            canAssignDriver={currentUser.permissions.includes('orders.assign_driver') && currentUser.role === 'ADMIN'}
             canChangeStatus={currentUser.permissions.includes('orders.change_order_status')}
             canCancel={currentUser.permissions.includes('orders.cancel_order')}
           />
