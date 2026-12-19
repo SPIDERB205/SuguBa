@@ -967,7 +967,23 @@ export class OrdersService {
       });
       return tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
     });
-    if (status === OrderStatus.CONFIRMED) await this.suggestDriverForOrder(orderId, user.id);
+    if (status === OrderStatus.CONFIRMED) {
+      try {
+        await this.suggestDriverForOrder(orderId, user.id);
+      } catch {
+        // A recommendation failure must never roll back or misreport a committed confirmation.
+        try {
+          await notifyAdmins(this.prisma, {
+            type: 'DRIVER_SUGGESTION_FAILED',
+            title: 'Proposition de livreur indisponible',
+            message: `La commande ${order.id.slice(0, 8)} est confirmée, mais la proposition automatique a échoué. Affectez un livreur manuellement.`,
+            link: '/orders',
+          });
+        } catch {
+          // Manual assignment remains available even if notification delivery also fails.
+        }
+      }
+    }
     const labels: Partial<Record<OrderStatus, string>> = { [OrderStatus.PENDING]: 'en attente', [OrderStatus.CONFIRMED]: 'confirmée', [OrderStatus.DELIVERING]: 'en livraison', [OrderStatus.DELIVERED]: 'livrée', [OrderStatus.CANCELLED]: 'annulée', [OrderStatus.PARTIALLY_REFUNDED]: 'partiellement remboursée', [OrderStatus.REFUNDED]: 'remboursée' };
     await notifyShopMembers(this.prisma, order.shopId, PERMISSIONS.orders.change_order_status, { type: 'ORDER_STATUS_CHANGED', title: 'Mise à jour de commande', message: `La commande ${order.id.slice(0, 8)} est maintenant ${labels[status]}.`, link: '/orders' });
     return updatedOrder;
