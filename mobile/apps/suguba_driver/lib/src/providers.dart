@@ -32,7 +32,17 @@ class DriverAuthController extends StateNotifier<AsyncValue<DriverSession?>> {
     if (await _client.readToken() == null) return;
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
-      try { return await _loadMe(); } catch (_) { await _client.clearToken(); rethrow; }
+      try {
+        return await _loadMe();
+      } on ApiException catch (error) {
+        // Only an invalid/expired token should sign the driver out.
+        // Network and server errors must never erase a valid saved session.
+        if (error.code == ApiErrorCode.unauthorized) await _client.clearToken();
+        rethrow;
+      } catch (_) {
+        // Keep the token for transient connectivity or parsing failures.
+        rethrow;
+      }
     });
   }
   Future<void> login({required String phone, required String password}) async {
