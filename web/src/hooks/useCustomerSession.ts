@@ -35,6 +35,7 @@ export function useCustomerSession({
     }
     clearRelatedData();
     sessionToken.current = result.access_token;
+    window.localStorage.setItem('suguba.customer.access_token', result.access_token);
     setToken(result.access_token);
     setUser(result.user);
     setOrdersPage(1);
@@ -55,6 +56,7 @@ export function useCustomerSession({
       if (sessionToken.current !== token) return false;
       if (err instanceof ApiError && err.status === 401) {
         sessionToken.current = '';
+        window.localStorage.removeItem('suguba.customer.access_token');
         setToken('');
         setUser(null);
         clearRelatedData();

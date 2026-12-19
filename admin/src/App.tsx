@@ -1172,13 +1172,13 @@ function App() {
         )}
 
         {section === 'deliveries' && currentUser.role === 'ADMIN' && currentUser.permissions.includes('orders.view_order') && (
-          <DeliveryOperationsModule search={search} canViewDriverLocations={currentUser.permissions.includes('users.view_user')} canAssignDrivers={currentUser.role === 'ADMIN' && currentUser.permissions.includes('orders.assign_driver') && currentUser.permissions.includes('users.view_user')} onOpenDrivers={() => { setSection('drivers'); setSearch(''); }} />
+          <DeliveryOperationsModule search={search} canViewDriverLocations={currentUser.permissions.includes('users.view_user')} canAssignDrivers={currentUser.role === 'ADMIN' && currentUser.permissions.includes('orders.assign_driver')} onOpenDrivers={() => { setSection('drivers'); setSearch(''); }} />
         )}
 
         {section === 'orders' && (
           <OrdersModule
             search={search}
-            canAssignDriver={currentUser.permissions.includes('orders.assign_driver') && currentUser.role === 'ADMIN' && currentUser.permissions.includes('users.view_user')}
+            canAssignDriver={currentUser.permissions.includes('orders.assign_driver') && currentUser.role === 'ADMIN'}
             canChangeStatus={currentUser.permissions.includes('orders.change_order_status')}
             canCancel={currentUser.permissions.includes('orders.cancel_order')}
           />

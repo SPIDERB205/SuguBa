@@ -110,6 +110,7 @@ export class CatalogService {
     });
     if (!shop) throw new NotFoundException('Boutique publique introuvable.');
     const now = new Date();
+    const newArrivalsSince = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const [rating, reviews, promotions] = await Promise.all([
       this.prisma.productReview.aggregate({ where: { product: { shopId: id, isPublished: true } }, _avg: { rating: true }, _count: { _all: true } }),
       this.prisma.productReview.findMany({
@@ -123,12 +124,24 @@ export class CatalogService {
         orderBy: { startsAt: 'desc' },
       }),
     ]);
+    const appliesToAllProducts = promotions.some((promotion) => promotion.productIds.length === 0);
+    const promotedProductIds = [...new Set(promotions.flatMap((promotion) => promotion.productIds))];
+    const [newProductsCount, promotionProductCount] = await Promise.all([
+      this.prisma.product.count({ where: { shopId: id, isPublished: true, createdAt: { gte: newArrivalsSince } } }),
+      promotions.length === 0
+        ? Promise.resolve(0)
+        : appliesToAllProducts
+          ? Promise.resolve(shop._count.products)
+          : this.prisma.product.count({ where: { shopId: id, isPublished: true, id: { in: promotedProductIds } } }),
+    ]);
     return {
       ...shop,
       bannerUrl: normalizeBannerUrl(shop.bannerUrl),
       bannerUrls: normalizeBannerUrls(shop.bannerUrls, shop.bannerUrl),
       ratingAverage: rating._avg.rating === null ? null : Number(rating._avg.rating.toFixed(1)),
       ratingCount: rating._count._all,
+      newProductsCount,
+      promotionProductCount,
       reviews,
       promotions,
     };
@@ -139,6 +152,13 @@ export class CatalogService {
       isPublished: true,
       shop: publicShopWhere(),
     };
+    const now = new Date();
+    const activePromotions = this.prisma.promotion?.findMany
+      ? await this.prisma.promotion.findMany({
+          where: { scope: { in: ['PLATFORM', 'SHOP'] }, status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gt: now } },
+          select: { id: true, name: true, scope: true, shopId: true, discountType: true, discountValue: true, productIds: true },
+        })
+      : [];
 
     if (query.categoryId) {
       where.categoryId = query.categoryId;
@@ -148,6 +168,22 @@ export class CatalogService {
     }
     if (query.shopCategoryId) {
       where.shopCategoryId = query.shopCategoryId;
+    }
+    if (query.sort === 'promotions') {
+      const platformAppliesToAll = activePromotions.some((promotion) => promotion.scope === 'PLATFORM' && promotion.productIds.length === 0);
+      if (!platformAppliesToAll) {
+        const shopWideIds = activePromotions.filter((promotion) => promotion.scope === 'SHOP' && promotion.productIds.length === 0 && promotion.shopId).map((promotion) => promotion.shopId as string);
+        const explicitlyPromotedIds = activePromotions.flatMap((promotion) => promotion.productIds);
+        const shopWideProducts = shopWideIds.length
+          ? await this.prisma.product.findMany({ where: { shopId: { in: shopWideIds }, isPublished: true }, select: { id: true } })
+          : [];
+        const promotedIds = [...new Set([...explicitlyPromotedIds, ...shopWideProducts.map((product) => product.id)])];
+        where.id = { in: promotedIds };
+      }
+    }
+    if (query.sort === 'newest') {
+      const newArrivalsSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      where.createdAt = { gte: newArrivalsSince };
     }
 
     if (query.neighborhood || query.region) {
@@ -333,8 +369,13 @@ export class CatalogService {
         const product = productById.get(id);
         return product ? [product] : [];
       });
+<<<<<<< HEAD
 
       return { items: this.withProductRatings(items), total, page, pageSize };
+=======
+      const items = this.withProductPromotions(this.withProductRatings(allItems), activePromotions).slice((page - 1) * pageSize, page * pageSize);
+      return { items, total, page, pageSize };
+>>>>>>> upstream/admin/refonte-modules
     }
 
     const [items, total] = await Promise.all([
@@ -355,7 +396,7 @@ export class CatalogService {
       this.prisma.product.count({ where }),
     ]);
 
-    return { items: this.withProductRatings(items), total, page, pageSize };
+    return { items: this.withProductPromotions(this.withProductRatings(items), activePromotions), total, page, pageSize };
   }
 
   publicCategories() {
@@ -441,6 +482,7 @@ export class CatalogService {
     });
   }
 
+<<<<<<< HEAD
   private withProductRatings<T extends { reviews?: Array<{ rating: number }> }>(products: T[]) {
     return products.map(({ reviews, ...product }) => {
       if (!reviews) return product;
@@ -453,5 +495,35 @@ export class CatalogService {
         ratingCount: reviews.length,
       };
     });
+=======
+  private withProductPromotions<T extends { id: string; shopId: string }>(products: T[], promotions: Array<{
+    id: string; name: string; scope: string; shopId: string | null;
+    discountType: string; discountValue: Prisma.Decimal; productIds: string[];
+  }>) {
+    return products.map((product) => {
+      const applicable = promotions.filter((promotion) =>
+        (promotion.scope === 'PLATFORM' || promotion.shopId === product.shopId) &&
+        (promotion.productIds.length === 0 || promotion.productIds.includes(product.id)),
+      );
+      const percentage = applicable.filter((promotion) => promotion.discountType === 'PERCENTAGE')
+        .sort((a, b) => Number(b.discountValue) - Number(a.discountValue))[0];
+      const fixed = applicable.filter((promotion) => promotion.discountType === 'FIXED')
+        .sort((a, b) => Number(b.discountValue) - Number(a.discountValue))[0];
+      const selected = percentage ?? fixed;
+      return { ...product, promotion: selected ? {
+        id: selected.id, name: selected.name, discountType: selected.discountType,
+        discountValue: Number(selected.discountValue),
+      } : null };
+    });
+  }
+  private withProductRatings<T extends { reviews: Array<{ rating: number }> }>(products: T[]) {
+    return products.map(({ reviews, ...product }) => ({
+      ...product,
+      ratingAverage: reviews.length
+        ? Number((reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(1))
+        : null,
+      ratingCount: reviews.length,
+    }));
+>>>>>>> upstream/admin/refonte-modules
   }
 }

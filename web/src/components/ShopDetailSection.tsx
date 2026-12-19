@@ -103,6 +103,16 @@ const productPrice = (product: Product) => {
   return prices.length ? Math.min(...prices) : 0;
 };
 
+const productPromotionPercent = (product: Product, promotions: NonNullable<Shop['promotions']>) => {
+  const applicable = promotions.filter((promotion) =>
+    promotion.discountType === 'PERCENTAGE' &&
+    (promotion.productIds.length === 0 || promotion.productIds.includes(product.id)),
+  );
+  return applicable.reduce((best, promotion) => Math.max(best, Number(promotion.discountValue)), 0);
+};
+
+const formatProductCount = (count: number) => count.toLocaleString('fr-FR');
+
 export default function ShopDetailSection({
   view, shop, products, loading, error, followed, categoryId, search, productSort, onProductSortChange,
   onHome, onShops, onFollow, onContact, onCategoryChange, onSearchChange,
@@ -143,6 +153,11 @@ export default function ShopDetailSection({
       return b.ratingCount - a.ratingCount;
     });
   }, [products, minimumPrice, maximumPrice, inStockOnly, minimumRating, sortOrder]);
+  const promotions = shop?.promotions ?? [];
+  const allProductsCount = shop?._count?.products ?? products?.total ?? 0;
+  const newProductsCount = shop?.newProductsCount ?? 0;
+  const promotionProductsCount = shop?.promotionProductCount ?? 0;
+  const sectionTitle = activeTab === 'new' ? 'Nouveautés' : activeTab === 'promotions' ? 'Promotions' : activeTab === 'best' ? 'Meilleures ventes' : 'Tous les produits';
 
   if (view !== 'shop') return null;
 
@@ -178,9 +193,9 @@ export default function ShopDetailSection({
             </div>
           </section>
           <nav className="shop-section-nav" aria-label="Navigation de la boutique">
-            <button type="button" className={activeTab === 'all' ? 'active' : ''} onClick={() => { setActiveTab('all'); onProductSortChange('recommended'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Tous les produits</button>
-            <button type="button" className={activeTab === 'new' ? 'active' : ''} onClick={() => { setActiveTab('new'); onProductSortChange('newest'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Nouveautés</button>
-            <button type="button" className={activeTab === 'promotions' ? 'active' : ''} onClick={() => { setActiveTab('promotions'); onProductSortChange('promotions'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Promotions</button>
+            <button type="button" className={activeTab === 'all' ? 'active' : ''} onClick={() => { setActiveTab('all'); onProductSortChange('recommended'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Tous les produits <span className="shop-nav-count">{formatProductCount(allProductsCount)}</span></button>
+            <button type="button" className={activeTab === 'new' ? 'active' : ''} onClick={() => { setActiveTab('new'); onProductSortChange('newest'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Nouveautés <span className="shop-nav-count">{formatProductCount(newProductsCount)}</span></button>
+            <button type="button" className={activeTab === 'promotions' ? 'active' : ''} onClick={() => { setActiveTab('promotions'); onProductSortChange('promotions'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Promotions <span className="shop-nav-count">{formatProductCount(promotionProductsCount)}</span></button>
             <button type="button" className={activeTab === 'best' ? 'active' : ''} onClick={() => { setActiveTab('best'); onProductSortChange('best_selling'); document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Meilleures ventes</button>
             <button type="button" className={activeTab === 'reviews' ? 'active' : ''} onClick={() => { setActiveTab('reviews'); document.getElementById('shop-reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Avis clients</button>
             <button type="button" className={activeTab === 'about' ? 'active' : ''} onClick={() => { setActiveTab('about'); document.getElementById('shop-about')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>À propos</button>
@@ -210,7 +225,7 @@ export default function ShopDetailSection({
             </aside>
             <section className="shop-products-panel" id="shop-products">
               <div className="shop-products-head">
-                <h2>Tous les produits <span>({visibleProducts.length} sur {products.total})</span></h2>
+                <h2>{sectionTitle} <span>({formatProductCount(products.total)} produit{products.total > 1 ? 's' : ''})</span></h2>
                 <div className="shop-products-tools">
                   <label className="shop-sort-label">Trier par
                     <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
@@ -224,17 +239,23 @@ export default function ShopDetailSection({
                   <label className="shop-product-search"><span aria-hidden="true">⌕</span><input aria-label="Rechercher un produit dans la boutique" placeholder="Rechercher un article…" value={search} onChange={(event) => onSearchChange(event.target.value)} /></label>
                 </div>
               </div>
-              {visibleProducts.length === 0 && <p className="shop-empty-products">Aucun produit ne correspond à ces filtres.</p>}
+              {visibleProducts.length === 0 && <p className="shop-empty-products">{activeTab === 'promotions' ? 'Aucune promotion active pour le moment.' : activeTab === 'new' ? 'Aucune nouveauté sur les 30 derniers jours.' : 'Aucun produit ne correspond à ces filtres.'}</p>}
               <div className="shop-catalog-grid">
                 {visibleProducts.map((product, index) => (
                   <article className="shop-product-card" key={product.id}>
                     <button type="button" className="shop-product-image" onClick={() => onOpenProduct(product)}>
                       <img src={product.images[0]?.url || marketImages.textile} alt={product.name} />
-                      {index < 2 && <span className="product-badge">{index === 0 ? 'Nouveau' : 'Populaire'}</span>}
+                      {productPromotionPercent(product, promotions) > 0 && <span className="shop-promo-badge">-{productPromotionPercent(product, promotions)}%</span>}
+                      {product.createdAt && Date.now() - new Date(product.createdAt).getTime() <= 30 * 24 * 60 * 60 * 1000 && <span className="product-badge">Nouveau</span>}
                     </button>
                     <h4>{product.name}</h4>
                     <p className="shop-product-rating"><span aria-label={`Note ${product.ratingAverage ?? 0} sur 5`}>★ {product.ratingAverage?.toFixed(1) ?? '—'}</span> <small>({product.ratingCount})</small></p>
-                    <strong>{product.variants[0] ? money(product.variants[0].price) : 'Indisponible'}</strong>
+                    {product.variants[0] && productPromotionPercent(product, promotions) > 0 ? (
+                      <div className="shop-product-pricing">
+                        <strong>{money(Number(product.variants[0].price) * (1 - productPromotionPercent(product, promotions) / 100))}</strong>
+                        <del>{money(product.variants[0].price)}</del>
+                      </div>
+                    ) : <strong>{product.variants[0] ? money(product.variants[0].price) : 'Indisponible'}</strong>}
                     <button type="button" className="add-small" onClick={() => product.variants[0] && onAddToCart(product, product.variants[0])} disabled={!product.variants[0] || !product.variants.some((variant) => variant.stockQty > 0)}>Ajouter</button>
                   </article>
                 ))}

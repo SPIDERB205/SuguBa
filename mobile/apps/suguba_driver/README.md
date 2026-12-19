@@ -14,3 +14,7 @@ flutter create --platforms=android,ios .
 flutter pub get
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3000/api/v1
 ```
+
+## Navigation vers le client
+
+Les commandes affectées au livreur exposent l’adresse de livraison, le quartier et, si le client l’a fourni, le point GPS. Dans le détail d’une livraison, le bouton **Naviguer vers le client** ouvre Google Maps ou une application compatible en mode voiture. Les anciennes commandes sans destination continuent d’être consultables, mais ne proposent pas de navigation.

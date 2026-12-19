@@ -1631,3 +1631,103 @@ body { background: #f8f9f6; }
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+
+/* Rubriques boutique : compteurs lisibles et prix promotionnels explicites. */
+.shop-section-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.shop-section-nav .shop-nav-count {
+  display: inline-grid;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  place-items: center;
+  border-radius: 999px;
+  background: #edf2ee;
+  color: #345743;
+  font-size: .68rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.shop-section-nav button.active .shop-nav-count {
+  background: #1f684e;
+  color: #fff;
+}
+.shop-product-image { position: relative; }
+.shop-promo-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: #d83b35;
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(70,20,20,.18);
+}
+.shop-product-pricing {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.shop-product-pricing strong { color: #c73732; }
+.shop-product-pricing del {
+  color: #89928b;
+  font-size: .78rem;
+  font-weight: 500;
+}
+
+
+/* Badges promotionnels jaunes dans les catalogues. */
+.catalog-product-image { position: relative; }
+.catalog-promo-badge, .shop-promo-badge {
+  background: #ffd43b;
+  color: #302500;
+  box-shadow: 0 3px 12px rgba(60, 45, 0, .2);
+}
+.catalog-promo-badge {
+  position: absolute; top: 10px; right: 10px; z-index: 3;
+  display: inline-flex; align-items: center; padding: 6px 9px;
+  border-radius: 7px; font-size: .74rem; font-weight: 850; line-height: 1;
+}
+
+.catalog-promo-pricing { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.catalog-promo-pricing strong { color: #b77900; }
+.catalog-promo-pricing del { color: #87908a; font-size: .76rem; font-weight: 500; }
+
+
+/* Checkout : moyens de paiement sous forme de cartes radio accessibles. */
+.payment-methods { display:grid; gap:10px; border:0; padding:0; margin:18px 0; }
+.payment-methods legend { margin-bottom:4px; color:#294438; font-weight:800; }
+.payment-method-option {
+  display:flex; align-items:center; gap:12px; min-width:0; margin:0;
+  padding:12px 14px; border:1px solid #e1e8e1; border-radius:13px;
+  background:#fff; cursor:pointer; transition:border-color .18s ease,background .18s ease,box-shadow .18s ease;
+}
+.payment-method-option:hover { border-color:#9ab9a5; background:#fbfdfb; }
+.payment-method-option.selected { border-color:#247653; background:#f0f7f1; box-shadow:0 0 0 2px rgba(36,118,83,.09); }
+.payment-method-option input[type="radio"] { width:18px; height:18px; flex:0 0 18px; margin:0; accent-color:#176b52; }
+.payment-mark {
+  display:grid; place-items:center; flex:0 0 42px; width:42px; height:42px;
+  border-radius:11px; font-size:1rem; font-weight:900; letter-spacing:-.04em;
+}
+.payment-mark svg { width:25px; height:25px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.payment-mark-cash { color:#23764e; background:#e8f4eb; }
+.payment-mark-orange { color:#fff; background:#f58220; }
+.payment-mark-moov { color:#fff; background:#0877b9; font-size:1.45rem; font-style:italic; }
+.payment-mark-wave { color:#fff; background:#1b9be9; font-size:1.5rem; font-style:italic; }
+.payment-method-copy { display:grid; gap:2px; min-width:0; }
+.payment-method-copy strong { color:#253c30; font-size:.92rem; }
+.payment-method-copy small { color:#748078; font-size:.77rem; font-weight:500; }
+.payment-method-option.unavailable { cursor:not-allowed; opacity:.55; }
+.payment-method-option.unavailable:hover { border-color:#e1e8e1; background:#fff; }
+@media(max-width:480px) {
+  .payment-method-option { gap:9px; padding:10px; }
+  .payment-mark { flex-basis:38px; width:38px; height:38px; }
+}

@@ -21,12 +21,8 @@ describe('ManualPaymentsService', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('refuses Wave for the manual proof workflow', async () => {
-    await expect(service.submit({
-      targetType: 'order', targetId: 'order-1', provider: PaymentProvider.WAVE,
-      payerPhone: '70000000', transactionReference: 'REF12345', idempotencyKey: 'manual-key-12345',
-    }, validPdf, actor)).rejects.toBeInstanceOf(BadRequestException);
-    expect(prisma.paymentInstructionSettings.findUnique).not.toHaveBeenCalled();
+  it('allows Wave as a provider for the manual proof workflow', () => {
+    expect(() => (service as any).assertProvider(PaymentProvider.WAVE)).not.toThrow();
   });
 
   it('rejects a file whose content does not match its declared MIME type', async () => {

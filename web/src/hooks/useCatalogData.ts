@@ -15,7 +15,7 @@ export function useCatalogData() {
   const [catalogMinPrice, setCatalogMinPrice] = useState(0);
   const [catalogMaxPrice, setCatalogMaxPrice] = useState<number | ''>('');
   const [catalogInStock, setCatalogInStock] = useState(false);
-  const [catalogSort, setCatalogSort] = useState<'recommended' | 'newest' | 'name' | 'price_asc' | 'price_desc'>('recommended');
+  const [catalogSort, setCatalogSort] = useState<'recommended' | 'newest' | 'name' | 'price_asc' | 'price_desc' | 'promotions'>('recommended');
 
   useEffect(() => {
     const controller = new AbortController();

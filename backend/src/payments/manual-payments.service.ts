@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional,
 } from '@nestjs/common';
 import {
   CommissionStatus, LedgerAccount, LedgerDirection, LedgerEntryType, ManualPaymentStatus,
@@ -11,6 +11,7 @@ import { extname, join, resolve } from 'path';
 import { RequestUser } from '../common/types/request-user.type';
 import { calculateCommission } from '../commissions/commission-calculator.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { OrdersService } from '../orders/orders.service';
 
 type ProofFile = { buffer: Buffer; mimetype: string; originalname: string; size: number };
 const MAX_PROOF_SIZE = 5 * 1024 * 1024;
@@ -21,11 +22,11 @@ const PRIVATE_DIR = () => resolve(process.env.PRIVATE_UPLOAD_DIR || join(process
 
 @Injectable()
 export class ManualPaymentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly ordersService?: OrdersService) {}
 
   private assertProvider(provider: PaymentProvider) {
-    if (provider !== PaymentProvider.ORANGE_MONEY && provider !== PaymentProvider.MOOV_MONEY) {
-      throw new BadRequestException('Seuls Orange Money et Moov Money sont disponibles.');
+    if (provider !== PaymentProvider.ORANGE_MONEY && provider !== PaymentProvider.MOOV_MONEY && provider !== PaymentProvider.WAVE) {
+      throw new BadRequestException('Orange Money, Moov Money et Wave sont les seuls opérateurs disponibles.');
     }
   }
 
@@ -65,6 +66,7 @@ export class ManualPaymentsService {
     if (!settings) throw new ConflictException('Les instructions de paiement ne sont pas configurées.');
     if (input.provider === PaymentProvider.ORANGE_MONEY && !settings.orangeEnabled) throw new ConflictException('Orange Money est temporairement indisponible.');
     if (input.provider === PaymentProvider.MOOV_MONEY && !settings.moovEnabled) throw new ConflictException('Moov Money est temporairement indisponible.');
+    if (input.provider === PaymentProvider.WAVE && (!settings.waveEnabled || !settings.wavePhone)) throw new ConflictException('Wave est temporairement indisponible.');
 
     let target: { customerId: string; amount: Prisma.Decimal; paymentMethod: PaymentMethod; status: OrderStatus; orders: Array<any> };
     if (input.targetType === 'group') {
@@ -252,6 +254,16 @@ export class ManualPaymentsService {
         select:{id:true,status:true,reviewedAt:true,reviewedById:true,orderId:true,orderGroupId:true},
       });
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    if (result.status === ManualPaymentStatus.APPROVED) {
+      const confirmedOrders = result.orderId
+        ? [{ id: result.orderId }]
+        : result.orderGroupId
+          ? await this.prisma.order.findMany({ where: { orderGroupId: result.orderGroupId }, select: { id: true } })
+          : [];
+      for (const order of confirmedOrders) {
+        try { await this.ordersService?.suggestDriverForOrder(order.id); } catch { /* Approval is committed; manual assignment remains available. */ }
+      }
+    }
     return result;
   }
 

@@ -123,7 +123,7 @@ export class OrdersService {
     const [items, total] = await Promise.all([
       this.prisma.order.findMany({
         where,
-        include: { items: true, shop: { select: { id: true, name: true } }, customer: { select: { id: true, name: true } }, driver: { select: { id: true, name: true, phone: true, ...(user.role === Role.ADMIN && hasPermission(user, PERMISSIONS.users.view_user) ? { driverLastLatitude: true, driverLastLongitude: true, driverLocationUpdatedAt: true } : {}) } } },
+        include: { items: true, shop: { select: { id: true, name: true } }, customer: { select: { id: true, name: true } }, driver: { select: { id: true, name: true, phone: true, ...(user.role === Role.ADMIN && hasPermission(user, PERMISSIONS.users.view_user) ? { driverLastLatitude: true, driverLastLongitude: true, driverLocationUpdatedAt: true } : {}) } }, suggestedDriver: { select: { id: true, name: true, phone: true } } },
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
@@ -138,6 +138,10 @@ export class OrdersService {
   async checkout(customerId: string, dto: CreateCheckoutDto) {
     const requestHash = createHash('sha256').update(JSON.stringify({
       paymentMethod: dto.paymentMethod,
+      deliveryAddress: dto.deliveryAddress?.trim() ?? '',
+      deliveryNeighborhood: dto.deliveryNeighborhood?.trim() ?? '',
+      deliveryLatitude: dto.deliveryLatitude ?? null,
+      deliveryLongitude: dto.deliveryLongitude ?? null,
       notes: dto.notes?.trim() ?? '',
       promoCode: dto.promoCode?.trim().toUpperCase() ?? '',
       items: dto.items,
@@ -284,7 +288,12 @@ export class OrdersService {
         const createdGroup = await tx.orderGroup.create({
           data: {
             customerId, idempotencyKey: dto.idempotencyKey, requestHash,
-            paymentMethod: dto.paymentMethod, subtotalProducts: subtotal,
+            paymentMethod: dto.paymentMethod,
+            deliveryAddress: dto.deliveryAddress?.trim() || null,
+            deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
+            deliveryLatitude: dto.deliveryLatitude ?? null,
+            deliveryLongitude: dto.deliveryLongitude ?? null,
+            subtotalProducts: subtotal,
             discountAmount: new Prisma.Decimal(promotion?.discountAmount ?? 0),
             totalAmount: subtotal.sub(promotion?.discountAmount ?? 0),
           },
@@ -297,7 +306,12 @@ export class OrdersService {
           const order = await tx.order.create({
             data: {
               customerId, orderGroupId: createdGroup.id, shopId,
-              paymentMethod: dto.paymentMethod, notes: dto.notes?.trim() || null,
+              paymentMethod: dto.paymentMethod,
+              deliveryAddress: dto.deliveryAddress?.trim() || null,
+              deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
+              deliveryLatitude: dto.deliveryLatitude ?? null,
+              deliveryLongitude: dto.deliveryLongitude ?? null,
+              notes: dto.notes?.trim() || null,
               subtotalProducts: shopSubtotal, discountAmount: shopDiscount,
               deliveryFee: new Prisma.Decimal(0), totalAmount: shopSubtotal.sub(shopDiscount),
               status: OrderStatus.PENDING,
@@ -521,6 +535,10 @@ export class OrdersService {
           shopId: dto.shopId,
           paymentMethod: dto.paymentMethod,
           paymentReference: dto.paymentReference || null,
+          deliveryAddress: dto.deliveryAddress?.trim() || null,
+          deliveryNeighborhood: dto.deliveryNeighborhood?.trim() || null,
+          deliveryLatitude: dto.deliveryLatitude ?? null,
+          deliveryLongitude: dto.deliveryLongitude ?? null,
           notes: dto.notes || null,
           subtotalProducts: total,
           discountAmount: new Prisma.Decimal(promotion?.discountAmount ?? 0),
@@ -600,6 +618,7 @@ export class OrdersService {
         customer: { select: { name: true } },
         shop: { select: { name: true } },
         driver: { select: { id: true, name: true, phone: true } },
+        suggestedDriver: { select: { id: true, name: true, phone: true } },
         audits: { orderBy: { createdAt: 'desc' }, take: 100, include: { actor: { select: { id: true, name: true, role: true } } } },
         cashCollection: { select: { status: true, remittedAt: true, remittedAmount: true } },
         codRefunds: { orderBy: { confirmedAt: 'desc' }, take: 50, include: { recordedBy: { select: { id: true, name: true } } } },
@@ -625,6 +644,86 @@ export class OrdersService {
     }
 
     return order;
+  }
+
+  /**
+   * Hybrid dispatch: compute a recommendation, never assign a driver automatically.
+   * GPS positions older than 30 minutes are ignored. Distance is a straight-line
+   * estimate until SuguBa integrates a road-routing provider.
+   */
+  async suggestDriverForOrder(orderId: string, actorId?: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { id: true, status: true, driverId: true, deliveryLatitude: true, deliveryLongitude: true },
+    });
+    if (!order || order.status !== OrderStatus.CONFIRMED || order.driverId) return null;
+
+    const candidates = await this.prisma.user.findMany({
+      where: { role: Role.DRIVER, status: 'ACTIVE', driverAvailable: true },
+      select: {
+        id: true, name: true, driverLastLatitude: true, driverLastLongitude: true,
+        driverLocationUpdatedAt: true,
+        _count: { select: { assignedDeliveries: { where: { status: { in: [OrderStatus.CONFIRMED, OrderStatus.DELIVERING] } } } } },
+      },
+    });
+
+    const now = Date.now();
+    const ranked = candidates
+      .map((driver) => {
+        const workload = driver._count.assignedDeliveries;
+        if (workload >= 3) return null;
+        const locationAge = driver.driverLocationUpdatedAt ? now - driver.driverLocationUpdatedAt.getTime() : Number.POSITIVE_INFINITY;
+        const hasFreshLocation = locationAge >= 0 && locationAge <= 30 * 60 * 1000 &&
+          driver.driverLastLatitude !== null && driver.driverLastLongitude !== null &&
+          order.deliveryLatitude !== null && order.deliveryLongitude !== null;
+        let distanceKm: number | null = null;
+        if (hasFreshLocation) {
+          const radians = (value: number) => value * Math.PI / 180;
+          const dLat = radians(order.deliveryLatitude! - driver.driverLastLatitude!);
+          const dLon = radians(order.deliveryLongitude! - driver.driverLastLongitude!);
+          const a = Math.sin(dLat / 2) ** 2 +
+            Math.cos(radians(driver.driverLastLatitude!)) * Math.cos(radians(order.deliveryLatitude!)) *
+            Math.sin(dLon / 2) ** 2;
+          distanceKm = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+        // Fresh GPS proximity is the primary signal; active workload breaks ties.
+        const score = (distanceKm === null ? 100 : distanceKm) + workload * 8;
+        return { driver, workload, distanceKm, score };
+      })
+      .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null)
+      .sort((a, b) => a.score - b.score);
+
+    const best = ranked[0];
+    if (!best) {
+      await this.prisma.order.updateMany({
+        where: { id: orderId, status: OrderStatus.CONFIRMED, driverId: null },
+        data: {
+          suggestedDriverId: null,
+          driverSuggestionReason: 'Aucun livreur actif et disponible avec une charge compatible. Une affectation manuelle est nécessaire.',
+          driverSuggestedAt: new Date(),
+        },
+      });
+      return null;
+    }
+    const reason = best.distanceKm === null
+      ? `Charge la plus faible : ${best.workload} livraison(s) active(s). Position GPS récente indisponible.`
+      : `Position GPS récente : environ ${best.distanceKm.toFixed(1)} km ; ${best.workload} livraison(s) active(s).`;
+
+    const saved = await this.prisma.order.updateMany({
+      where: { id: orderId, status: OrderStatus.CONFIRMED, driverId: null },
+      data: { suggestedDriverId: best.driver.id, driverSuggestionReason: reason, driverSuggestedAt: new Date() },
+    });
+    if (saved.count !== 1) return null;
+    if (actorId) {
+      await this.prisma.orderAudit.create({
+        data: {
+          orderId, actorId, action: 'DRIVER_SUGGESTED',
+          newDriverId: best.driver.id,
+          details: { reason, workload: best.workload, distanceKm: best.distanceKm, scoring: 'fresh_gps_then_workload' },
+        },
+      });
+    }
+    return { driverId: best.driver.id, driverName: best.driver.name, reason };
   }
 
   async assignDriver(user: RequestUser, orderId: string, driverId: string | null) {
@@ -661,6 +760,9 @@ export class OrdersService {
         where: { id: orderId, status: order.status, driverId: order.driverId },
         data: {
           driverId,
+          suggestedDriverId: null,
+          driverSuggestionReason: null,
+          driverSuggestedAt: null,
           // A reassignment invalidates any code previously shared with the former driver.
           deliveryOtpHash: null,
           deliveryOtpExpiresAt: null,
@@ -715,7 +817,7 @@ export class OrdersService {
           },
         });
       }
-      return tx.order.findUnique({ where: { id: orderId }, include: { driver: { select: { id: true, name: true, phone: true } } } });
+      return tx.order.findUnique({ where: { id: orderId }, include: { driver: { select: { id: true, name: true, phone: true } }, suggestedDriver: { select: { id: true, name: true, phone: true } } } });
     });
   }
   async exportCsv(user: RequestUser, shopId?: string) {
@@ -877,6 +979,23 @@ export class OrdersService {
       });
       return tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
     });
+    if (status === OrderStatus.CONFIRMED) {
+      try {
+        await this.suggestDriverForOrder(orderId, user.id);
+      } catch {
+        // A recommendation failure must never roll back or misreport a committed confirmation.
+        try {
+          await notifyAdmins(this.prisma, {
+            type: 'DRIVER_SUGGESTION_FAILED',
+            title: 'Proposition de livreur indisponible',
+            message: `La commande ${order.id.slice(0, 8)} est confirmée, mais la proposition automatique a échoué. Affectez un livreur manuellement.`,
+            link: '/orders',
+          });
+        } catch {
+          // Manual assignment remains available even if notification delivery also fails.
+        }
+      }
+    }
     const labels: Partial<Record<OrderStatus, string>> = { [OrderStatus.PENDING]: 'en attente', [OrderStatus.CONFIRMED]: 'confirmée', [OrderStatus.DELIVERING]: 'en livraison', [OrderStatus.DELIVERED]: 'livrée', [OrderStatus.CANCELLED]: 'annulée', [OrderStatus.PARTIALLY_REFUNDED]: 'partiellement remboursée', [OrderStatus.REFUNDED]: 'remboursée' };
     await notifyShopMembers(this.prisma, order.shopId, PERMISSIONS.orders.change_order_status, { type: 'ORDER_STATUS_CHANGED', title: 'Mise à jour de commande', message: `La commande ${order.id.slice(0, 8)} est maintenant ${labels[status]}.`, link: '/orders' });
     return updatedOrder;

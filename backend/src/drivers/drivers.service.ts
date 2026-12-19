@@ -13,6 +13,17 @@ import { hasPermission, PERMISSIONS } from '../lib/permissions';
 export class DriversService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async listAvailableForAssignment(actor: RequestUser) {
+    this.assertAdminPermission(actor, PERMISSIONS.orders.assign_driver);
+    const items = await this.prisma.user.findMany({
+      where: { role: Role.DRIVER, status: UserStatus.ACTIVE, driverAvailable: true },
+      select: { id: true, name: true, phone: true, status: true, driverAvailable: true },
+      orderBy: { name: 'asc' },
+      take: 100,
+    });
+    return { items };
+  }
+
   async list(actor: RequestUser, query: { page: number; limit: number; q?: string; status?: UserStatus }) {
     this.assertAdminPermission(actor, PERMISSIONS.users.view_user);
     const where = {

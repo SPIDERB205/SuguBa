@@ -798,6 +798,29 @@ select {
   padding: 22px;
 }
 
+.order-details-modal-backdrop {
+  z-index: 1000;
+}
+
+.order-details-modal {
+  width: min(1180px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.order-details-modal .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.order-details-modal .order-detail-panel {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
 .crud-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2107,3 +2130,7 @@ body{background:#f7f7fb;color:var(--suguba-ink)}
     grid-template-columns: repeat(7, minmax(142px, 1fr));
   }
 }
+
+
+/* Order details now open in a modal, so the list uses the full workspace width. */
+.orders-module { grid-template-columns: minmax(0, 1fr); }

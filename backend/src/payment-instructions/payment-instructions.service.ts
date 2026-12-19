@@ -6,10 +6,13 @@ import { RequestUser } from '../common/types/request-user.type';
 export type UpdatePaymentInstructionsInput = {
   orangePhone: string;
   moovPhone: string;
+  wavePhone: string;
   orangeHolderName: string;
   moovHolderName: string;
+  waveHolderName: string;
   orangeEnabled: boolean;
   moovEnabled: boolean;
+  waveEnabled: boolean;
   instructions: string;
   reason: string;
 };
@@ -24,10 +27,13 @@ export class PaymentInstructionsService {
       select: {
         orangePhone: true,
         moovPhone: true,
+        wavePhone: true,
         orangeHolderName: true,
         moovHolderName: true,
+        waveHolderName: true,
         orangeEnabled: true,
         moovEnabled: true,
+        waveEnabled: true,
         instructions: true,
         updatedAt: true,
       },
@@ -50,6 +56,13 @@ export class PaymentInstructionsService {
           holderName: settings.moovHolderName,
           enabled: settings.moovEnabled,
         },
+        {
+          code: 'WAVE',
+          label: 'Wave',
+          phone: settings.wavePhone,
+          holderName: settings.waveHolderName,
+          enabled: settings.waveEnabled && Boolean(settings.wavePhone),
+        },
       ],
       instructions: settings.instructions,
       updatedAt: settings.updatedAt,
@@ -62,10 +75,13 @@ export class PaymentInstructionsService {
       select: {
         orangePhone: true,
         moovPhone: true,
+        wavePhone: true,
         orangeHolderName: true,
         moovHolderName: true,
+        waveHolderName: true,
         orangeEnabled: true,
         moovEnabled: true,
+        waveEnabled: true,
         instructions: true,
         updatedAt: true,
         updatedBy: { select: { id: true, name: true } },
@@ -76,7 +92,7 @@ export class PaymentInstructionsService {
   }
 
   async updateSettings(input: UpdatePaymentInstructionsInput, actor: RequestUser) {
-    if (!/^\d{8,15}$/.test(input.orangePhone) || !/^\d{8,15}$/.test(input.moovPhone)) {
+    if (!/^\d{8,15}$/.test(input.orangePhone) || !/^\d{8,15}$/.test(input.moovPhone) || (input.waveEnabled && !/^\d{8,15}$/.test(input.wavePhone))) {
       throw new BadRequestException('Les numéros doivent contenir uniquement 8 à 15 chiffres.');
     }
 
@@ -89,20 +105,26 @@ export class PaymentInstructionsService {
         data: {
           orangePhone: input.orangePhone,
           moovPhone: input.moovPhone,
+          wavePhone: input.wavePhone,
           orangeHolderName: input.orangeHolderName.trim(),
           moovHolderName: input.moovHolderName.trim(),
+          waveHolderName: input.waveHolderName.trim(),
           orangeEnabled: input.orangeEnabled,
           moovEnabled: input.moovEnabled,
+          waveEnabled: input.waveEnabled,
           instructions: input.instructions.trim(),
           updatedById: actor.id,
         },
         select: {
           orangePhone: true,
           moovPhone: true,
+          wavePhone: true,
           orangeHolderName: true,
           moovHolderName: true,
+          waveHolderName: true,
           orangeEnabled: true,
           moovEnabled: true,
+          waveEnabled: true,
           instructions: true,
           updatedAt: true,
           updatedBy: { select: { id: true, name: true } },
@@ -112,19 +134,25 @@ export class PaymentInstructionsService {
       const previousData = {
         orangePhone: previous.orangePhone,
         moovPhone: previous.moovPhone,
+        wavePhone: previous.wavePhone,
         orangeHolderName: previous.orangeHolderName,
         moovHolderName: previous.moovHolderName,
+        waveHolderName: previous.waveHolderName,
         orangeEnabled: previous.orangeEnabled,
         moovEnabled: previous.moovEnabled,
+        waveEnabled: previous.waveEnabled,
         instructions: previous.instructions,
       };
       const nextData = {
         orangePhone: next.orangePhone,
         moovPhone: next.moovPhone,
+        wavePhone: next.wavePhone,
         orangeHolderName: next.orangeHolderName,
         moovHolderName: next.moovHolderName,
+        waveHolderName: next.waveHolderName,
         orangeEnabled: next.orangeEnabled,
         moovEnabled: next.moovEnabled,
+        waveEnabled: next.waveEnabled,
         instructions: next.instructions,
       };
 

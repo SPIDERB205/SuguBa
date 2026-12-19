@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { API_BASE, apiRequest } from '../../services/api';
 
 type ManualStatus = 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
-type ManualProvider = 'ORANGE_MONEY' | 'MOOV_MONEY';
+type ManualProvider = 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE';
 type ManualPayment = {
   id: string;
   provider: ManualProvider;
@@ -32,7 +32,7 @@ const money = (value: number | string) => new Intl.NumberFormat('fr-FR', {
   style: 'currency', currency: 'XOF', maximumFractionDigits: 0,
 }).format(Number(value));
 const providers: Record<ManualProvider, string> = {
-  ORANGE_MONEY: 'Orange Money', MOOV_MONEY: 'Moov Money',
+  ORANGE_MONEY: 'Orange Money', MOOV_MONEY: 'Moov Money', WAVE: 'Wave',
 };
 const statuses: Record<ManualStatus, string> = {
   PENDING_REVIEW: 'À vérifier', APPROVED: 'Approuvé', REJECTED: 'Rejeté',
@@ -156,6 +156,7 @@ export default function ManualPaymentsPanel() {
           <option value="">Tous les opérateurs</option>
           <option value="ORANGE_MONEY">Orange Money</option>
           <option value="MOOV_MONEY">Moov Money</option>
+          <option value="WAVE">Wave</option>
         </select>
       </label>
     </div>
@@ -213,6 +214,6 @@ export default function ManualPaymentsPanel() {
           </>}
       </aside>
     </div>
-    <p className="warning-box">La validation est une opération comptable : vérifiez le crédit réel sur le compte marchand Orange Money ou Moov Money avant d’approuver. La preuve téléversée seule ne confirme pas la réception des fonds.</p>
+    <p className="warning-box">La validation est une opération comptable : vérifiez le crédit réel sur le compte marchand Orange Money, Moov Money ou Wave avant d’approuver. La preuve téléversée seule ne confirme pas la réception des fonds.</p>
   </section>;
 }

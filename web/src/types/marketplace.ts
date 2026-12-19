@@ -10,6 +10,7 @@ export type Variant = {
 export type Product = {
   id: string;
   shopId: string;
+  createdAt: string;
   name: string;
   description: string | null;
   minOrderQty: number;
@@ -20,6 +21,7 @@ export type Product = {
   variants: Variant[];
   ratingAverage: number | null;
   ratingCount: number;
+  promotion?: { id: string; name: string; discountType: 'PERCENTAGE' | 'FIXED'; discountValue: number } | null;
 };
 export type Shop = {
   id: string;
@@ -40,6 +42,18 @@ export type Shop = {
   bannerUrl?: string | null;
   bannerUrls?: string[];
   weeklyHours?: Record<string, { closed: boolean; intervals: Array<{ open: string; close: string }> }> | null;
+  newProductsCount?: number;
+  promotionProductCount?: number;
+  promotions?: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    discountType: 'PERCENTAGE' | 'FIXED';
+    discountValue: number | string;
+    productIds: string[];
+    startsAt: string;
+    endsAt: string;
+  }>;
   _count?: { products: number; followers: number };
   shop_categories?: Array<{ id: string; name: string; slug: string; parentId: string | null; _count: { products: number } }>;
 };

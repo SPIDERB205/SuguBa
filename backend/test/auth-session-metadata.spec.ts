@@ -90,6 +90,31 @@ describe('AuthService admin session metadata', () => {
 });
 
 
+describe('AuthService non-admin session lifetime', () => {
+  it('issues a 30-day access token to a newly registered client by default', async () => {
+    const user = {
+      id: 'client-id', phone: null, username: 'client', name: 'Client',
+      role: Role.CLIENT, status: UserStatus.ACTIVE,
+    };
+    const sign = jest.fn().mockReturnValue('client-token');
+    const prisma = {
+      user: {
+        create: jest.fn().mockResolvedValue(user),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          isSuperAdmin: false,
+          accessRole: { permissions: [] },
+          permissionOverrides: [],
+        }),
+      },
+    } as unknown as PrismaService;
+    const service = new AuthService({ sign } as unknown as JwtService, prisma, {} as GoogleIdentityService);
+
+    await service.registerClient({ name: 'Client', username: 'client', password: 'StrongPassword123' } as any);
+
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ sub: 'client-id', role: Role.CLIENT }), { expiresIn: '30d' });
+  });
+});
+
 describe('AuthService administrator logout', () => {
   it('revokes only the authenticated administrator session', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });

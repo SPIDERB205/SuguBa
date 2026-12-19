@@ -299,6 +299,10 @@ export const createOrderSchema = z.object({
   shopId: objectIdSchema,
   paymentMethod: z.nativeEnum(PaymentMethod),
   paymentReference: z.string().trim().max(120).optional().or(z.literal('')),
+  deliveryAddress: z.string().trim().min(5).max(500).optional(),
+  deliveryNeighborhood: z.string().trim().max(120).optional(),
+  deliveryLatitude: z.number().finite().min(-90).max(90).optional(),
+  deliveryLongitude: z.number().finite().min(-180).max(180).optional(),
   notes: z.string().trim().max(1000).optional().or(z.literal('')),
   promoCode: z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_-]+$/).optional(),
   items: z.array(createOrderItemSchema).min(1, 'La commande doit contenir au moins un article.'),
@@ -309,10 +313,24 @@ export const createCheckoutSchema = z.object({
   customerId: objectIdSchema.optional(),
   idempotencyKey: z.string().trim().min(16).max(128).regex(/^[a-zA-Z0-9._:-]+$/, 'La clé d’idempotence est invalide.'),
   paymentMethod: z.nativeEnum(PaymentMethod),
+  deliveryAddress: z.string().trim().max(500).optional().or(z.literal('')),
+  deliveryNeighborhood: z.string().trim().max(120).optional(),
+  deliveryLatitude: z.number().finite().min(-90).max(90).optional(),
+  deliveryLongitude: z.number().finite().min(-180).max(180).optional(),
   notes: z.string().trim().max(1000).optional().or(z.literal('')),
   promoCode: z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_-]+$/).optional(),
   items: z.array(createOrderItemSchema).min(1).max(100),
 }).superRefine((value, ctx) => {
+  if ((!value.deliveryAddress || value.deliveryAddress.length < 5) && value.deliveryLatitude === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deliveryAddress'], message: 'Une adresse ou une position GPS est obligatoire.' });
+  }
+  if ((value.deliveryLatitude === undefined) !== (value.deliveryLongitude === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['deliveryLatitude'],
+      message: 'La latitude et la longitude doivent être fournies ensemble.',
+    });
+  }
   const variants = new Set<string>();
   for (const [index, item] of value.items.entries()) {
     if (variants.has(item.variantId)) {

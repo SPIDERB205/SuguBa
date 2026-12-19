@@ -39,6 +39,7 @@ model User {
   reviewedManualPayments   ManualPaymentSubmission[] @relation("ManualPaymentReviewer")
   processedOrders     Order[]            @relation("ProcessedOrders")
   assignedDeliveries  Order[]            @relation("AssignedDriverOrders")
+  suggestedOrders     Order[]            @relation("SuggestedOrderDriver")
   driverCashCollections CashCollection[] @relation("CashCollectionDriver")
   verifiedCashCollections CashCollection[] @relation("CashCollectionVerifier")
   receivedCashRemittances CashCollection[] @relation("CashCollectionReceiver")
@@ -431,6 +432,10 @@ model OrderGroup {
   discountAmount    Decimal          @default(0) @db.Decimal(14, 2)
   deliveryFee       Decimal          @default(0) @db.Decimal(14, 2)
   totalAmount       Decimal          @default(0) @db.Decimal(14, 2)
+  deliveryAddress   String?
+  deliveryNeighborhood String?
+  deliveryLatitude  Float?
+  deliveryLongitude Float?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -466,12 +471,19 @@ model Order {
   deliveryOtpAttempts        Int                         @default(0)
   deliveryOtpVerifiedAt      DateTime?
   deliveryConfirmationMethod DeliveryConfirmationMethod?
+  deliveryAddress            String?
+  deliveryNeighborhood       String?
+  deliveryLatitude           Float?
+  deliveryLongitude          Float?
   notes                      String?
   cancellationReason         String?
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @updatedAt
   processedById              String?
   driverId                   String?
+  suggestedDriverId          String?
+  driverSuggestionReason     String?
+  driverSuggestedAt          DateTime?
   items                      OrderItem[]
   payments                   PaymentTransaction[]
   paymentAllocations         PaymentAllocation[]
@@ -488,12 +500,14 @@ model Order {
   orderGroup                 OrderGroup?                 @relation(fields: [orderGroupId], references: [id], onDelete: Restrict)
   processedBy                User?                       @relation("ProcessedOrders", fields: [processedById], references: [id])
   driver                      User?                       @relation("AssignedDriverOrders", fields: [driverId], references: [id], onDelete: SetNull)
+  suggestedDriver             User?                       @relation("SuggestedOrderDriver", fields: [suggestedDriverId], references: [id], onDelete: SetNull)
   shop                       Shop                        @relation(fields: [shopId], references: [id])
 
   @@index([orderGroupId])
   @@index([customerId, status])
   @@index([shopId, status])
   @@index([driverId, status])
+  @@index([suggestedDriverId])
   @@index([createdAt])
   @@index([shopId, createdAt])
   @@map("orders")
@@ -1191,10 +1205,13 @@ model PaymentInstructionSettings {
   id                String   @id @default("default")
   orangePhone       String
   moovPhone         String
+  wavePhone         String   @default("")
   orangeHolderName  String   @default("")
   moovHolderName    String   @default("")
+  waveHolderName     String   @default("")
   orangeEnabled     Boolean  @default(true)
   moovEnabled       Boolean  @default(true)
+  waveEnabled       Boolean  @default(false)
   instructions      String   @default("Effectuez le transfert, puis conservez la référence de transaction.")
   updatedById       String?
   createdAt         DateTime @default(now())

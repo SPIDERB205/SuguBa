@@ -125,6 +125,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 )
                               : const Text('Se connecter'),
                         ),
+                        if (widget.initialError != null || auth.hasError) ...[
+                          const SizedBox(height: 8),
+                          TextButton.icon(
+                            onPressed: auth.isLoading
+                                ? null
+                                : () => ref.read(driverAuthProvider.notifier).restore(),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Réessayer ma session enregistrée'),
+                          ),
+                        ],
                       ],
                     ),
                   ),

@@ -3,7 +3,7 @@ import { money } from '../utils/marketplace';
 import { marketImages } from '../constants/marketplace';
 import { Pagination } from './shared';
 
-type CatalogSort = 'recommended' | 'newest' | 'name' | 'price_asc' | 'price_desc';
+type CatalogSort = 'recommended' | 'newest' | 'name' | 'price_asc' | 'price_desc' | 'promotions';
 
 type CatalogSectionProps = {
   view: View;
@@ -83,7 +83,7 @@ export default function CatalogSection({
           <div className="catalog-benefits"><strong>Achetez local, recevez vite</strong><p>Paiement à la livraison, boutiques vérifiées et sélection d’artisans maliens.</p></div>
         </aside>
         <section className="catalog-results">
-          <div className="catalog-result-head"><div><strong>{products?.total ?? 0} produits</strong><span> trouvés à Bamako</span></div><div className="catalog-tools"><label>Trier par : <select value={sort} onChange={(event) => onSortChange(event.target.value as CatalogSort)}><option value="recommended">Recommandés</option><option value="newest">Plus récents</option><option value="name">Nom</option><option value="price_asc">Prix croissant</option><option value="price_desc">Prix décroissant</option></select></label><span className="view-toggle">▦</span><span className="view-toggle active">☷</span></div></div>
+          <div className="catalog-result-head"><div><strong>{products?.total ?? 0} produits</strong><span> trouvés à Bamako</span></div><div className="catalog-tools"><label>Trier par : <select value={sort} onChange={(event) => onSortChange(event.target.value as CatalogSort)}><option value="recommended">Recommandés</option><option value="newest">Plus récents</option><option value="name">Nom</option><option value="price_asc">Prix croissant</option><option value="price_desc">Prix décroissant</option><option value="promotions">En promotion</option></select></label><span className="view-toggle">▦</span><span className="view-toggle active">☷</span></div></div>
           {categoryId && <p className="selection-banner">Catégorie sélectionnée · {categories.find((category) => category.id === categoryId)?.name} <button type="button" onClick={() => onCategoryChange('')}>×</button></p>}
           {loading && <p>Chargement du catalogue…</p>}
           {error && <p className="error" role="alert">{error}</p>}
@@ -98,12 +98,13 @@ export default function CatalogSection({
                     <article key={product.id} className="catalog-product-card">
                       <button type="button" className="catalog-product-image" onClick={() => onOpenProduct(product)}>
                         <img src={product.images[0]?.url || marketImages.textile} alt={product.name} loading="lazy" decoding="async" />
+                        {product.promotion && <span className="catalog-promo-badge">{product.promotion.discountType === 'PERCENTAGE' ? `-${Number(product.promotion.discountValue)}%` : `-${money(product.promotion.discountValue)}`}</span>}
                         <span className="catalog-product-category">{product.category?.name ?? product.shopCategory?.name ?? 'Catalogue'}</span>
                       </button>
                       <h4><button type="button" onClick={() => onOpenProduct(product)}>{product.name}</button></h4>
                       <button type="button" className="catalog-shop-link" onClick={() => onOpenShop(product.shopId)}>{product.shop.name} {product.shop.isVerified ? '●' : ''}</button>
                       <p className="catalog-stock">{selected ? `${selected.stockQty} en stock` : 'Actuellement indisponible'}{product.ratingCount > 0 && <span> · ★ {product.ratingAverage} ({product.ratingCount})</span>}</p>
-                      <div className="catalog-card-bottom"><strong>{selected ? money(selected.price) : 'Indisponible'}</strong><button type="button" disabled={!selected || submitting} onClick={() => selected && onAddToCart(product, selected)}>Ajouter au panier</button></div>
+                      <div className="catalog-card-bottom">{selected && product.promotion?.discountType === 'PERCENTAGE' && Number(product.promotion.discountValue) > 0 ? <div className="catalog-promo-pricing"><strong>{money(Number(selected.price) * (1 - Number(product.promotion.discountValue) / 100))}</strong><del>{money(selected.price)}</del></div> : <strong>{selected ? money(selected.price) : 'Indisponible'}</strong>}<button type="button" disabled={!selected || submitting} onClick={() => selected && onAddToCart(product, selected)}>Ajouter au panier</button></div>
                     </article>
                   );
                 })}

@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import MerchantRegistration from './MerchantRegistration';
 import AccountSection from './components/AccountSection';
 import FavoritesSection from './components/FavoritesSection';
@@ -11,7 +11,7 @@ import ProductDetailSection from './components/ProductDetailSection';
 import HomeSection from './components/HomeSection';
 import ShopDetailSection from './components/ShopDetailSection';
 import MerchantPortal from './MerchantPortal';
-import { request } from './services/api/client';
+import { ApiError, request } from './services/api/client';
 import StoreHeader from './components/StoreHeader';
 import { useCatalogData } from './hooks/useCatalogData';
 import { useOrdersData } from './hooks/useOrdersData';
@@ -52,6 +52,10 @@ export default function App() {
   const [registering, setRegistering] = useState(false);
   const [name, setName] = useState('');
   const [detailQuantity, setDetailQuantity] = useState(1);
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryNeighborhood, setDeliveryNeighborhood] = useState('');
+  const [deliveryLatitude, setDeliveryLatitude] = useState<number | null>(null);
+  const [deliveryLongitude, setDeliveryLongitude] = useState<number | null>(null);
   const [deliveryNotes, setDeliveryNotes] = useState('');
   const [token, setToken] = useState('');
   const [user, setUser] = useState<User | null>(null);
@@ -105,6 +109,26 @@ export default function App() {
 
   useGoogleSignIn(view, token, googleClientId, finishLogin, setError);
 
+  useEffect(() => {
+    const savedToken = window.localStorage.getItem('suguba.customer.access_token');
+    if (!savedToken) return;
+    let active = true;
+    void request<{ user: User }>('/auth/me', {
+      headers: { Authorization: `Bearer ${savedToken}` },
+    }).then((result) => {
+      if (active) finishLogin({ access_token: savedToken, user: result.user });
+    }).catch((reason) => {
+      if (!active) return;
+      if (reason instanceof ApiError && reason.status === 401) {
+        window.localStorage.removeItem('suguba.customer.access_token');
+      } else {
+        // Keep the saved session during temporary network/server failures.
+        setError('Connexion au serveur impossible. Votre session est conservée ; réessayez lorsque le réseau revient.');
+      }
+    });
+    return () => { active = false; };
+  }, [finishLogin, setError]);
+
 
 
 
@@ -114,9 +138,13 @@ export default function App() {
     setView('shop');
   };
 
-  const { checkout, submitting, uncertain, uncertainShop, setUncertain } = useCheckout({
+  const { checkout, submitting, uncertain, uncertainShop, setUncertain, paymentOperators, paymentStep, paymentSubmitting, submitManualPayment } = useCheckout({
     token,
     cart,
+    deliveryAddress,
+    deliveryNeighborhood,
+    deliveryLatitude,
+    deliveryLongitude,
     deliveryNotes,
     requireSession,
     setCart,
@@ -313,15 +341,34 @@ export default function App() {
         shopCount={shopCount}
         submitting={submitting}
         token={token}
+        deliveryAddress={deliveryAddress}
+        deliveryNeighborhood={deliveryNeighborhood}
+        deliveryLatitude={deliveryLatitude}
+        deliveryLongitude={deliveryLongitude}
         deliveryNotes={deliveryNotes}
         uncertain={uncertain}
         uncertainShop={uncertainShop}
+        paymentOperators={paymentOperators}
+        paymentStep={paymentStep}
+        paymentSubmitting={paymentSubmitting}
         onQuantityChange={(variantId, delta) => setCart((current) => current.map((item) =>
           item.variant.id === variantId ? { ...item, quantity: item.quantity + delta } : item
         ))}
         onRemove={(variantId) => setCart((current) => current.filter((item) => item.variant.id !== variantId))}
+        onDeliveryAddressChange={setDeliveryAddress}
+        onDeliveryNeighborhoodChange={setDeliveryNeighborhood}
         onDeliveryNotesChange={setDeliveryNotes}
-        onCheckout={() => void checkout()}
+        onClearLocation={() => { setDeliveryLatitude(null); setDeliveryLongitude(null); }}
+        onUseCurrentLocation={() => {
+          if (!navigator.geolocation) { setError('La géolocalisation n’est pas disponible sur cet appareil.'); return; }
+          navigator.geolocation.getCurrentPosition(
+            ({ coords }) => { setDeliveryLatitude(coords.latitude); setDeliveryLongitude(coords.longitude); setNotice('Position GPS ajoutée à la livraison.'); setError(''); },
+            () => setError('Position GPS non récupérée. Vous pouvez continuer en saisissant uniquement l’adresse.'),
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+          );
+        }}
+        onCheckout={(paymentMethod, provider) => void checkout(paymentMethod, provider)}
+        onSubmitPayment={(input) => void submitManualPayment(input)}
         onViewOrders={() => setView('orders')}
         onResume={() => setUncertain(false)}
         onLogin={() => setView('account')}
@@ -354,9 +401,15 @@ export default function App() {
         onLogin={(event) => void login(event)}
         onLogout={() => {
           sessionToken.current = '';
+          window.localStorage.removeItem('suguba.customer.access_token');
           setToken('');
           setUser(null);
-          setCart([]);
+          // Le panier est conservé localement lors de la déconnexion.
+          setDeliveryAddress('');
+          setDeliveryNeighborhood('');
+          setDeliveryLatitude(null);
+          setDeliveryLongitude(null);
+          setDeliveryNotes('');
           setOrders([]);
           clearRelatedSessionData();
           setUncertain(false);

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { OrdersModule } from '../orders/orders.module';
 import { PaymentsController } from './payments.controller';
 import { AdminPaymentsController } from './admin-payments.controller';
 import { PaymentWebhookController } from './payment-webhook.controller';
@@ -8,6 +9,7 @@ import { ManualPaymentsService } from './manual-payments.service';
 import { PAYMENT_ADAPTERS } from './payment-provider.port';
 
 @Module({
+  imports: [OrdersModule],
   controllers: [PaymentsController, AdminPaymentsController, PaymentWebhookController, ManualPaymentsController],
   providers: [
     PaymentsService,

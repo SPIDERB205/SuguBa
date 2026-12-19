@@ -84,6 +84,28 @@ describe('Delivery OTP security', () => {
     expect(data.deliveryOtpAttempts).toBe(0);
   });
 
+  it('rejects an OTP request when a concurrent request wins the cooldown update', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(makeOrder()), updateMany },
+    } as unknown as PrismaService);
+
+    await expect(service.requestDeliveryOtp(
+      { id: 'customer-1', role: Role.CLIENT } as any,
+      'order-1',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'order-1',
+        customerId: 'customer-1',
+        status: OrderStatus.DELIVERING,
+        driverId: { not: null },
+        OR: expect.any(Array),
+      }),
+    }));
+  });
+
   it('does not let another customer request the order OTP', async () => {
     const updateMany = jest.fn();
     const service = new DeliveryService({
@@ -160,6 +182,57 @@ describe('Delivery OTP security', () => {
     }));
   });
 
+  it('blocks confirmation after the maximum number of failed OTP attempts', async () => {
+    const updateMany = jest.fn();
+    const service = new DeliveryService({
+      order: {
+        findUnique: jest.fn().mockResolvedValue(makeOrder({
+          deliveryOtpHash: hashOtp('order-1', '123456'),
+          deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+          deliveryOtpAttempts: 5,
+        })),
+        updateMany,
+      },
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an OTP attempt when another request has already consumed the attempt limit', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const service = new DeliveryService({
+      order: {
+        findUnique: jest.fn().mockResolvedValue(makeOrder({
+          deliveryOtpHash: hashOtp('order-1', '123456'),
+          deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+          deliveryOtpAttempts: 4,
+        })),
+        updateMany,
+      },
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'order-1',
+        driverId: 'driver-1',
+        deliveryOtpAttempts: { lt: 5 },
+      }),
+      data: { deliveryOtpAttempts: { increment: 1 } },
+    }));
+  });
+
   it('rejects an expired OTP without consuming another attempt', async () => {
     const updateMany = jest.fn();
     const service = new DeliveryService({
@@ -222,5 +295,119 @@ describe('Delivery OTP security', () => {
     }));
     expect(result.paidAt).toBeNull();
     expect(tx.orderAudit.create).toHaveBeenCalled();
+  });
+
+  it('rejects a second concurrent valid OTP confirmation before settling delivery', async () => {
+    const order = makeOrder({
+      deliveryOtpHash: hashOtp('order-1', '123456'),
+      deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const attemptUpdate = jest.fn().mockResolvedValue({ count: 1 });
+    const verifyUpdate = jest.fn().mockResolvedValue({ count: 0 });
+    const deliveredOrderUpdate = jest.fn();
+    const auditCreate = jest.fn();
+    const tx = {
+      order: {
+        updateMany: verifyUpdate,
+        findUnique: jest.fn(),
+        update: deliveredOrderUpdate,
+      },
+      orderAudit: { create: auditCreate },
+    };
+    const transaction = jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx));
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(order), updateMany: attemptUpdate },
+      $transaction: transaction,
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(attemptUpdate).toHaveBeenCalledTimes(1);
+    expect(verifyUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: 'order-1',
+        driverId: 'driver-1',
+        deliveryOtpVerifiedAt: null,
+        deliveryOtpHash: order.deliveryOtpHash,
+      }),
+      data: { deliveryOtpVerifiedAt: expect.any(Date) },
+    }));
+    expect(deliveredOrderUpdate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to confirm a COD handover when the order is already marked paid', async () => {
+    const order = makeOrder({
+      paidAt: new Date(),
+      deliveryOtpHash: hashOtp('order-1', '123456'),
+      deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const verifiedOrder = { ...order, deliveryOtpVerifiedAt: new Date() };
+    const verifyUpdate = jest.fn().mockResolvedValue({ count: 1 });
+    const orderUpdate = jest.fn();
+    const auditCreate = jest.fn();
+    const tx = {
+      order: {
+        updateMany: verifyUpdate,
+        findUnique: jest.fn().mockResolvedValue(verifiedOrder),
+        update: orderUpdate,
+      },
+      orderAudit: { create: auditCreate },
+    };
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(order), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to release a mobile-money delivery without an active held commission', async () => {
+    const order = makeOrder({
+      paymentMethod: 'MOBILE_MONEY',
+      paidAt: new Date(),
+      deliveryOtpHash: hashOtp('order-1', '123456'),
+      deliveryOtpExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const verifiedOrder = { ...order, deliveryOtpVerifiedAt: new Date() };
+    const orderUpdate = jest.fn();
+    const commissionFind = jest.fn().mockResolvedValue(null);
+    const tx = {
+      order: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue(verifiedOrder),
+        update: orderUpdate,
+      },
+      orderCommission: { findUnique: commissionFind },
+      orderAudit: { create: jest.fn() },
+      merchantWallet: { findUnique: jest.fn() },
+      ledgerEntry: { create: jest.fn() },
+    };
+    const service = new DeliveryService({
+      order: { findUnique: jest.fn().mockResolvedValue(order), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    } as unknown as PrismaService);
+
+    await expect(service.confirmDeliveryWithOtp(
+      { id: 'driver-1', role: Role.DRIVER } as any,
+      'order-1',
+      '123456',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(commissionFind).toHaveBeenCalledWith({ where: { orderId: 'order-1' } });
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(tx.merchantWallet.findUnique).not.toHaveBeenCalled();
+    expect(tx.ledgerEntry.create).not.toHaveBeenCalled();
   });
 });
