@@ -59,3 +59,18 @@ test('omits optional destination metadata when absent', () => {
   assert.equal(Object.hasOwn(payload, 'deliveryLongitude'), false);
   assert.equal(Object.hasOwn(payload, 'notes'), false);
 });
+
+test('builds a GPS-only Mobile Money checkout without a manual address', () => {
+  const payload = buildCheckoutPayload([makeLine()], {
+    deliveryAddress: '',
+    deliveryNeighborhood: '',
+    deliveryLatitude: 12.6392,
+    deliveryLongitude: -8.0029,
+    deliveryNotes: '',
+  }, 'checkout-key-123456', 'MOBILE_MONEY');
+
+  assert.equal(payload.paymentMethod, 'MOBILE_MONEY');
+  assert.equal(Object.hasOwn(payload, 'deliveryAddress'), false);
+  assert.equal(payload.deliveryLatitude, 12.6392);
+  assert.equal(payload.deliveryLongitude, -8.0029);
+});
