@@ -60,9 +60,17 @@ describe('createCheckoutSchema', () => {
     })).toThrow();
   });
 
-  it('requires a delivery address', () => {
+  it('accepts GPS coordinates without a manual delivery address', () => {
+    const parsed = createCheckoutSchema.parse({
+      ...valid, deliveryAddress: undefined, deliveryLatitude: 12.6392, deliveryLongitude: -8.0029,
+    });
+    expect(parsed.deliveryAddress).toBeUndefined();
+    expect(parsed.deliveryLatitude).toBe(12.6392);
+  });
+
+  it('requires an address when no GPS destination is supplied', () => {
     expect(() => createCheckoutSchema.parse({
-      ...valid, deliveryAddress: '  ',
+      ...valid, deliveryAddress: undefined,
     })).toThrow();
   });
 
