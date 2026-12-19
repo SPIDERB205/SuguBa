@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ConflictException, Inject, Injectable,
+  BadRequestException, ConflictException, Inject, Injectable, Optional,
   NotFoundException, ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -22,6 +22,7 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
     @Inject(PAYMENT_ADAPTERS) adapters: PaymentProviderAdapter[],
+    @Optional() private readonly ordersService?: OrdersService,
   ) {
     this.adapters = new Map(adapters.map((adapter) => [adapter.provider, adapter]));
   }
@@ -418,7 +419,7 @@ export class PaymentsService {
         const paidOrder = await this.prisma.order.findUnique({
           where: { id: paymentRecord.orderId }, select: { id: true, shopId: true },
         });
-        try { await this.ordersService.suggestDriverForOrder(paymentRecord.orderId); } catch { /* Payment settlement is already committed; manual assignment remains available. */ }
+        try { await this.ordersService?.suggestDriverForOrder(paymentRecord.orderId); } catch { /* Payment settlement is already committed; manual assignment remains available. */ }
         if (paidOrder) await notifyShopMembers(this.prisma, paidOrder.shopId, PERMISSIONS.wallets.view_transactions, {
           type: 'PAYMENT_CONFIRMED', title: 'Paiement confirmé',
           message: `Le paiement de la commande ${paidOrder.id.slice(0, 8)} a été confirmé.`, link: '/orders',
@@ -428,7 +429,7 @@ export class PaymentsService {
           where: { orderGroupId: paymentRecord.orderGroupId }, select: { id: true, shopId: true },
         });
         for (const child of children) {
-          try { await this.ordersService.suggestDriverForOrder(child.id); } catch { /* Keep the committed payment successful; admins can assign manually. */ }
+          try { await this.ordersService?.suggestDriverForOrder(child.id); } catch { /* Keep the committed payment successful; admins can assign manually. */ }
         }
         for (const child of children) await notifyShopMembers(this.prisma, child.shopId, PERMISSIONS.wallets.view_transactions, {
           type: 'PAYMENT_CONFIRMED', title: 'Paiement confirmé',
