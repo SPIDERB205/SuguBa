@@ -64,7 +64,7 @@ export class ManualPaymentsController {
   ){
     this.assertFinance(user, PERMISSIONS.finance.payments_view);
     if(status&&!Object.values(ManualPaymentStatus).includes(status as ManualPaymentStatus)) throw new BadRequestException('Statut invalide.');
-    if(provider && provider !== PaymentProvider.ORANGE_MONEY && provider !== PaymentProvider.MOOV_MONEY) throw new BadRequestException('Opérateur invalide.');
+    if(provider && provider !== PaymentProvider.ORANGE_MONEY && provider !== PaymentProvider.MOOV_MONEY && provider !== PaymentProvider.WAVE) throw new BadRequestException('Opérateur invalide.');
     const p=Number(page),l=Number(limit);
     if(!Number.isInteger(p)||p<1||!Number.isInteger(l)||l<1||l>100) throw new BadRequestException('Pagination invalide.');
     return this.service.listAdmin({status:status as ManualPaymentStatus|undefined,provider:provider as PaymentProvider|undefined,page:p,limit:l});
