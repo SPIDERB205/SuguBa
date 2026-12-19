@@ -22,6 +22,8 @@ class DriverDashboardScreen extends ConsumerStatefulWidget {
 class _DriverDashboardScreenState extends ConsumerState<DriverDashboardScreen> with WidgetsBindingObserver {
   String _selectedType = 'IDENTITY_CARD';
   bool _uploading = false;
+  bool? _available;
+  bool _availabilityUpdating = false;
   String? _uploadError;
   bool _sharingLocation = false;
   bool _startingLocation = false;
@@ -32,6 +34,7 @@ class _DriverDashboardScreenState extends ConsumerState<DriverDashboardScreen> w
   @override
   void initState() {
     super.initState();
+    _available = ref.read(driverAuthProvider).valueOrNull?.available ?? false;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -148,6 +151,32 @@ class _DriverDashboardScreenState extends ConsumerState<DriverDashboardScreen> w
     await _locationSubscription?.cancel();
     _locationSubscription = null;
   }
+  Future<void> _setAvailability(bool available) async {
+    if (_availabilityUpdating) return;
+    final previous = _available ?? false;
+    setState(() { _availabilityUpdating = true; _available = available; });
+    try {
+      await ref.read(driverApiClientProvider).request<Map<String, dynamic>>(
+        method: 'PATCH',
+        path: '/drivers/me/availability',
+        data: {'available': available},
+        parser: (data) => Map<String, dynamic>.from(data as Map),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(available ? 'Vous êtes disponible pour les livraisons.' : 'Vous êtes maintenant indisponible.'),
+        ));
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _available = previous);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _availabilityUpdating = false);
+    }
+  }
+
   Future<void> _upload() async {
     final selection = await FilePicker.platform.pickFiles(type: FileType.custom,
       allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png']);
@@ -193,6 +222,16 @@ class _DriverDashboardScreenState extends ConsumerState<DriverDashboardScreen> w
           Card(child: ListTile(leading: const CircleAvatar(child: Icon(Icons.person_outline)),
             title: Text(session?.name ?? 'Livreur'), subtitle: Text(session?.phone ?? ''),
             trailing: Chip(label: Text(session?.status ?? '')))),
+          const SizedBox(height: 12),
+          Card(child: SwitchListTile(
+            secondary: Icon(_available == true ? Icons.check_circle_outline : Icons.pause_circle_outline),
+            title: const Text('Disponible pour les livraisons'),
+            subtitle: Text(_available == true
+              ? 'Vous pouvez recevoir de nouvelles affectations.'
+              : 'Vous ne recevrez pas de nouvelles affectations.'),
+            value: _available ?? (session?.available ?? false),
+            onChanged: _availabilityUpdating ? null : _setAvailability,
+          )),
           const SizedBox(height: 16),
           Card(child: SwitchListTile(
             secondary: const Icon(Icons.my_location),
@@ -309,7 +348,7 @@ class _DriverDeliveriesScreenState extends ConsumerState<DriverDeliveriesScreen>
       );
       final items = (result['items'] as List? ?? const [])
         .map((row) => _DriverOrder.fromJson(Map<String, dynamic>.from(row as Map)))
-        .where((order) => order.status == 'CONFIRMED' || order.status == 'DELIVERING')
+        .where((order) => order.status == 'CONFIRMED' || order.status == 'DELIVERING' || order.status == 'DELIVERED')
         .toList();
       if (mounted) setState(() => _orders = items);
     } catch (error) {

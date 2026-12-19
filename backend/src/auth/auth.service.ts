@@ -710,6 +710,7 @@ export class AuthService {
         photoUrl: true,
         role: true,
         status: true,
+        driverAvailable: true,
         isSuperAdmin: true,
       },
     });

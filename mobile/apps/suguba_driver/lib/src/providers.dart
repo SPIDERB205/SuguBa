@@ -12,14 +12,16 @@ String get driverApiBaseUrl {
 final driverApiClientProvider = Provider<ApiClient>((ref) => ApiClient(baseUrl: driverApiBaseUrl));
 
 class DriverSession {
-  const DriverSession({required this.id, required this.name, required this.phone, required this.status});
+  const DriverSession({required this.id, required this.name, required this.phone, required this.status, required this.available});
   factory DriverSession.fromResponse(Map<String, dynamic> json) {
     final user = Map<String, dynamic>.from(json['user'] as Map);
     if (user['role'] != 'DRIVER') throw StateError('Cette application est réservée aux comptes livreurs.');
     return DriverSession(id: user['id'] as String, name: user['name'] as String? ?? 'Livreur',
-      phone: user['phone'] as String? ?? '', status: user['status'] as String? ?? 'PENDING');
+      phone: user['phone'] as String? ?? '', status: user['status'] as String? ?? 'PENDING',
+      available: user['driverAvailable'] as bool? ?? false);
   }
   final String id, name, phone, status;
+  final bool available;
 }
 class DriverAuthController extends StateNotifier<AsyncValue<DriverSession?>> {
   DriverAuthController(this._client) : super(const AsyncData(null));
