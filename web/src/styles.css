@@ -1682,3 +1682,17 @@ body { background: #f8f9f6; }
   font-size: .78rem;
   font-weight: 500;
 }
+
+
+/* Badges promotionnels jaunes dans les catalogues. */
+.catalog-product-image { position: relative; }
+.catalog-promo-badge, .shop-promo-badge {
+  background: #ffd43b;
+  color: #302500;
+  box-shadow: 0 3px 12px rgba(60, 45, 0, .2);
+}
+.catalog-promo-badge {
+  position: absolute; top: 10px; right: 10px; z-index: 3;
+  display: inline-flex; align-items: center; padding: 6px 9px;
+  border-radius: 7px; font-size: .74rem; font-weight: 850; line-height: 1;
+}
