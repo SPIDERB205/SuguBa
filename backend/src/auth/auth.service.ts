@@ -524,7 +524,12 @@ export class AuthService {
     };
 
     return {
-      access_token: this.jwtService.sign(payload),
+      access_token: this.jwtService.sign(
+        payload,
+        user.role === Role.ADMIN
+          ? undefined
+          : { expiresIn: process.env.NON_ADMIN_JWT_EXPIRES_IN ?? '30d' },
+      ),
       user: {
         id: user.id,
         phone: user.phone,
