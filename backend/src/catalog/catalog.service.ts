@@ -150,6 +150,18 @@ export class CatalogService {
     if (query.shopCategoryId) {
       where.shopCategoryId = query.shopCategoryId;
     }
+    if (query.sort === 'promotions') {
+      const platformAppliesToAll = activePromotions.some((promotion) => promotion.scope === 'PLATFORM' && promotion.productIds.length === 0);
+      if (!platformAppliesToAll) {
+        const shopWideIds = activePromotions.filter((promotion) => promotion.scope === 'SHOP' && promotion.productIds.length === 0 && promotion.shopId).map((promotion) => promotion.shopId as string);
+        const explicitlyPromotedIds = activePromotions.flatMap((promotion) => promotion.productIds);
+        const shopWideProducts = shopWideIds.length
+          ? await this.prisma.product.findMany({ where: { shopId: { in: shopWideIds }, isPublished: true }, select: { id: true } })
+          : [];
+        const promotedIds = [...new Set([...explicitlyPromotedIds, ...shopWideProducts.map((product) => product.id)])];
+        where.id = { in: promotedIds };
+      }
+    }
     if (query.sort === 'newest') {
       const newArrivalsSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
       where.createdAt = { gte: newArrivalsSince };
