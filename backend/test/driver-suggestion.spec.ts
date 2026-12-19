@@ -61,7 +61,13 @@ describe('hybrid driver recommendation', () => {
     const service = new OrdersService(prisma as PrismaService);
 
     await expect((service as any).suggestDriverForOrder(order.id, 'admin-1')).resolves.toBeNull();
-    expect(prisma.order.updateMany).not.toHaveBeenCalled();
+    expect(prisma.order.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: order.id, status: OrderStatus.CONFIRMED, driverId: null },
+      data: expect.objectContaining({
+        suggestedDriverId: null,
+        driverSuggestionReason: expect.stringContaining('Aucun livreur actif'),
+      }),
+    }));
   });
 
   it('does not generate a suggestion for an order that is not confirmed or is already assigned', async () => {
