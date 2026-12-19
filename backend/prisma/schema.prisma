@@ -39,6 +39,7 @@ model User {
   reviewedManualPayments   ManualPaymentSubmission[] @relation("ManualPaymentReviewer")
   processedOrders     Order[]            @relation("ProcessedOrders")
   assignedDeliveries  Order[]            @relation("AssignedDriverOrders")
+  suggestedOrders     Order[]            @relation("SuggestedOrderDriver")
   driverCashCollections CashCollection[] @relation("CashCollectionDriver")
   verifiedCashCollections CashCollection[] @relation("CashCollectionVerifier")
   receivedCashRemittances CashCollection[] @relation("CashCollectionReceiver")
@@ -480,6 +481,9 @@ model Order {
   updatedAt                  DateTime                    @updatedAt
   processedById              String?
   driverId                   String?
+  suggestedDriverId          String?
+  driverSuggestionReason     String?
+  driverSuggestedAt          DateTime?
   items                      OrderItem[]
   payments                   PaymentTransaction[]
   paymentAllocations         PaymentAllocation[]
@@ -496,12 +500,14 @@ model Order {
   orderGroup                 OrderGroup?                 @relation(fields: [orderGroupId], references: [id], onDelete: Restrict)
   processedBy                User?                       @relation("ProcessedOrders", fields: [processedById], references: [id])
   driver                      User?                       @relation("AssignedDriverOrders", fields: [driverId], references: [id], onDelete: SetNull)
+  suggestedDriver             User?                       @relation("SuggestedOrderDriver", fields: [suggestedDriverId], references: [id], onDelete: SetNull)
   shop                       Shop                        @relation(fields: [shopId], references: [id])
 
   @@index([orderGroupId])
   @@index([customerId, status])
   @@index([shopId, status])
   @@index([driverId, status])
+  @@index([suggestedDriverId])
   @@index([createdAt])
   @@index([shopId, createdAt])
   @@map("orders")
