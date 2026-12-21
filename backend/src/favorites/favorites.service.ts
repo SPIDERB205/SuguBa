@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { publicShopWhere } from '../common/shop-availability';
+import { publicProductVariantSelect } from '../common/product-variant.select';
+import { withProductRatings } from '../common/product-ratings';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -17,10 +19,11 @@ export class FavoritesService {
         include: {
           product: {
             include: {
-              variants: true,
+              variants: { select: publicProductVariantSelect },
               images: { orderBy: { position: 'asc' } },
               category: true,
               shop: { select: { id: true, name: true, neighborhood: true, isVerified: true } },
+              reviews: { select: { rating: true } },
             },
           },
         },
@@ -30,7 +33,12 @@ export class FavoritesService {
       }),
       this.prisma.favorite.count({ where }),
     ]);
-    return { items: items.map((item) => item.product), total, page, limit };
+    return {
+      items: withProductRatings(items.map((item) => item.product)),
+      total,
+      page,
+      limit,
+    };
   }
 
   async add(userId: string, productId: string) {

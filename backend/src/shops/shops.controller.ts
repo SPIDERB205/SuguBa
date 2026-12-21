@@ -104,13 +104,13 @@ export class ShopsController {
   }
 
   @Patch(':shopId/notification-preferences')
-  updateNotificationConsent(
+  updateNotificationPreferences(
     @CurrentUser() user: RequestUser,
     @Param('shopId', ParseUUIDPipe) shopId: string,
     @Body(new ZodValidationPipe(notificationConsentSchema))
     body: { externalNotificationsConsent: boolean },
   ) {
-    return this.shopsService.updateNotificationConsent(
+    return this.shopsService.updateNotificationPreferences(
       user,
       shopId,
       body.externalNotificationsConsent,
@@ -209,18 +209,6 @@ export class ShopsController {
   ) {
     if (!['APPROVED', 'REJECTED'].includes(body.status)) throw new BadRequestException('Décision invalide.');
     return this.shopsService.reviewDocument(user, shopId, documentId, body.status, body.note);
-  }
-
-  @Patch(':shopId/notification-preferences')
-  async updateNotificationPreferences(
-    @CurrentUser() user: RequestUser,
-    @Param('shopId', ParseUUIDPipe) shopId: string,
-    @Body() body: { externalNotificationsConsent?: boolean },
-  ) {
-    if (typeof body?.externalNotificationsConsent !== 'boolean') {
-      throw new BadRequestException('Veuillez préciser explicitement votre choix de consentement.');
-    }
-    return this.shopsService.updateNotificationPreferences(user, shopId, body.externalNotificationsConsent);
   }
 
   @Post(':shopId/test-email')

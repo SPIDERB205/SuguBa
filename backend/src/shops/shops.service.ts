@@ -13,6 +13,7 @@ import { RequestUser } from '../common/types/request-user.type';
 import { PERMISSIONS, assertShopPermission, hasPermission } from '../lib/permissions';
 import { CreateShopMemberDto, UpdateShopMemberDto } from './dto/shop-member.dto';
 import { publicShopSelect, publicShopWhere } from '../common/shop-availability';
+import { publicProductVariantSelect } from '../common/product-variant.select';
 import { NotificationDeliveryService } from '../notifications/notification-delivery.service';
 
 const publicShopWithProductsSelect = {
@@ -32,7 +33,7 @@ const publicShopWithProductsSelect = {
       updatedAt: true,
       shopCategoryId: true,
       shopCategory: { select: { id: true, name: true } },
-      variants: true,
+      variants: { select: publicProductVariantSelect },
     },
   },
 } satisfies Prisma.ShopSelect;

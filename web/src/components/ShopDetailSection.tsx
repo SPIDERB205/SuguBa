@@ -241,24 +241,36 @@ export default function ShopDetailSection({
               </div>
               {visibleProducts.length === 0 && <p className="shop-empty-products">{activeTab === 'promotions' ? 'Aucune promotion active pour le moment.' : activeTab === 'new' ? 'Aucune nouveauté sur les 30 derniers jours.' : 'Aucun produit ne correspond à ces filtres.'}</p>}
               <div className="shop-catalog-grid">
-                {visibleProducts.map((product, index) => (
-                  <article className="shop-product-card" key={product.id}>
-                    <button type="button" className="shop-product-image" onClick={() => onOpenProduct(product)}>
-                      <img src={product.images[0]?.url || marketImages.textile} alt={product.name} />
-                      {productPromotionPercent(product, promotions) > 0 && <span className="shop-promo-badge">-{productPromotionPercent(product, promotions)}%</span>}
-                      {product.createdAt && Date.now() - new Date(product.createdAt).getTime() <= 30 * 24 * 60 * 60 * 1000 && <span className="product-badge">Nouveau</span>}
-                    </button>
-                    <h4>{product.name}</h4>
-                    <p className="shop-product-rating"><span aria-label={`Note ${product.ratingAverage ?? 0} sur 5`}>★ {product.ratingAverage?.toFixed(1) ?? '—'}</span> <small>({product.ratingCount})</small></p>
-                    {product.variants[0] && productPromotionPercent(product, promotions) > 0 ? (
-                      <div className="shop-product-pricing">
-                        <strong>{money(Number(product.variants[0].price) * (1 - productPromotionPercent(product, promotions) / 100))}</strong>
-                        <del>{money(product.variants[0].price)}</del>
-                      </div>
-                    ) : <strong>{product.variants[0] ? money(product.variants[0].price) : 'Indisponible'}</strong>}
-                    <button type="button" className="add-small" onClick={() => product.variants[0] && onAddToCart(product, product.variants[0])} disabled={!product.variants[0] || !product.variants.some((variant) => variant.stockQty > 0)}>Ajouter</button>
-                  </article>
-                ))}
+                {visibleProducts.map((product) => {
+                  const availableVariants = product.variants.filter((variant) => variant.stockQty >= product.minOrderQty);
+                  const variant = availableVariants[0];
+                  const promotionPercent = productPromotionPercent(product, promotions);
+                  return (
+                    <article className="shop-product-card" key={product.id}>
+                      <button type="button" className="shop-product-image" onClick={() => onOpenProduct(product)}>
+                        <img src={product.images[0]?.url || marketImages.textile} alt={product.name} />
+                        {promotionPercent > 0 && <span className="shop-promo-badge">-{promotionPercent}%</span>}
+                        {product.createdAt && Date.now() - new Date(product.createdAt).getTime() <= 30 * 24 * 60 * 60 * 1000 && <span className="product-badge">Nouveau</span>}
+                      </button>
+                      <h4>{product.name}</h4>
+                      <p className="shop-product-rating"><span aria-label={`Note ${product.ratingAverage ?? 0} sur 5`}>★ {product.ratingAverage?.toFixed(1) ?? '—'}</span> <small>({product.ratingCount})</small></p>
+                      {variant && promotionPercent > 0 ? (
+                        <div className="shop-product-pricing">
+                          <strong>{money(Number(variant.price) * (1 - promotionPercent / 100))}</strong>
+                          <del>{money(variant.price)}</del>
+                        </div>
+                      ) : <strong>{variant ? money(variant.price) : 'Indisponible'}</strong>}
+                      <button
+                        type="button"
+                        className="add-small"
+                        onClick={() => availableVariants.length > 1 ? onOpenProduct(product) : variant && onAddToCart(product, variant)}
+                        disabled={!variant}
+                      >
+                        {availableVariants.length > 1 ? 'Choisir une option' : 'Ajouter'}
+                      </button>
+                    </article>
+                  );
+                })}
               </div>
               <Pagination page={products.page} total={products.total} pageSize={products.pageSize} onChange={onPageChange} />
             </section>

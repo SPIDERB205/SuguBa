@@ -358,7 +358,10 @@ describe('catalog and category contracts', () => {
     const service = new CatalogService(prisma as unknown as PrismaService);
 
     const listResult = await service.publicProducts({ page: 1, pageSize: 20 });
-    expect(listResult.items[0]).toEqual(categorizedProduct);
+    expect(listResult.items[0]).toEqual({
+      ...categorizedProduct,
+      promotion: null,
+    });
     expect(
       prisma.product.findMany.mock.calls[0][0].include.shopCategory,
     ).toEqual({ select: { id: true, name: true } });

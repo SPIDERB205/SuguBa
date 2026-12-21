@@ -36,7 +36,8 @@ export default function App() {
     selectedVariants, setSelectedVariants, catalogSearch, setCatalogSearch,
     catalogCategoryId, setCatalogCategoryId, catalogMinPrice, setCatalogMinPrice,
     catalogMaxPrice, setCatalogMaxPrice, catalogInStock, setCatalogInStock,
-    catalogSort, setCatalogSort,
+    catalogSort, setCatalogSort, catalogRegion, setCatalogRegion,
+    catalogNeighborhood, setCatalogNeighborhood, catalogMinRating, setCatalogMinRating,
   } = useCatalogData();
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedShopId, setSelectedShopId] = useState('');
@@ -46,6 +47,8 @@ export default function App() {
     shopProductSort, setShopProductSort,
     shopDetailLoading, shopDetailError, shopPage, setShopPage,
     shopsRefresh, setShopsRefresh, shopsError, shopsLoading,
+    shopsSearch, setShopsSearch, shopsNeighborhood, setShopsNeighborhood,
+    shopsVerifiedOnly, setShopsVerifiedOnly,
   } = useShopData(view, selectedShopId);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -227,10 +230,13 @@ export default function App() {
         user={user}
         token={token}
         cartCount={cartCount}
-        catalogSearch={catalogSearch}
+        catalogSearch={view === 'shops' ? shopsSearch : catalogSearch}
         onHome={() => setView('home')}
-        onSearchFocus={() => setView('catalog')}
-        onSearchChange={(value) => { setCatalogSearch(value); setProductPage(1); }}
+        onSearchFocus={() => { if (view !== 'shops') setView('catalog'); }}
+        onSearchChange={(value) => {
+          if (view === 'shops') { setShopsSearch(value); setShopPage(1); }
+          else { setCatalogSearch(value); setProductPage(1); }
+        }}
         onNavigate={(nextView) => { setView(nextView); setError(''); setNotice(''); }}
         onOpenMerchantRegistration={() => setView('merchant-register')}
         onOpenMerchantSpace={() => setView('merchant-space')}
@@ -256,14 +262,31 @@ export default function App() {
         categoryId={catalogCategoryId}
         minPrice={catalogMinPrice}
         maxPrice={catalogMaxPrice}
+        region={catalogRegion}
+        neighborhood={catalogNeighborhood}
+        minRating={catalogMinRating}
         inStockOnly={catalogInStock}
         sort={catalogSort}
         selectedVariants={selectedVariants}
         submitting={submitting}
         onCategoryChange={(id) => { setCatalogCategoryId(id); setProductPage(1); }}
-        onResetFilters={() => { setCatalogCategoryId(''); setCatalogMinPrice(0); setCatalogMaxPrice(''); setCatalogInStock(false); setCatalogSearch(''); }}
+        onResetFilters={() => {
+          setCatalogCategoryId('');
+          setCatalogMinPrice(0);
+          setCatalogMaxPrice('');
+          setCatalogRegion('');
+          setCatalogNeighborhood('');
+          setCatalogMinRating('');
+          setCatalogInStock(false);
+          setCatalogSearch('');
+          setCatalogSort('recommended');
+          setProductPage(1);
+        }}
         onMinPriceChange={(value) => { setCatalogMinPrice(value); setProductPage(1); }}
         onMaxPriceChange={(value) => { setCatalogMaxPrice(value); setProductPage(1); }}
+        onRegionChange={(value) => { setCatalogRegion(value); setProductPage(1); }}
+        onNeighborhoodChange={(value) => { setCatalogNeighborhood(value); setProductPage(1); }}
+        onMinRatingChange={(value) => { setCatalogMinRating(value); setProductPage(1); }}
         onInStockChange={(value) => { setCatalogInStock(value); setProductPage(1); }}
         onSortChange={(value) => { setCatalogSort(value); setProductPage(1); }}
         onPageChange={setProductPage}
@@ -277,6 +300,12 @@ export default function App() {
         shops={shops}
         loading={shopsLoading}
         error={shopsError}
+        search={shopsSearch}
+        neighborhood={shopsNeighborhood}
+        verifiedOnly={shopsVerifiedOnly}
+        onSearchChange={(value) => { setShopsSearch(value); setShopPage(1); }}
+        onNeighborhoodChange={(value) => { setShopsNeighborhood(value); setShopPage(1); }}
+        onVerifiedOnlyChange={(value) => { setShopsVerifiedOnly(value); setShopPage(1); }}
         onRefresh={() => setShopsRefresh((value) => value + 1)}
         onOpenShop={openShop}
         onPageChange={setShopPage}

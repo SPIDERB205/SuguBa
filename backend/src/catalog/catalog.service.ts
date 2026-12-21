@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CatalogQueryDto } from './dto/catalog-query.dto';
 import { publicShopSelect, publicShopWhere } from '../common/shop-availability';
+import { publicProductVariantSelect } from '../common/product-variant.select';
+import { withProductRatings } from '../common/product-ratings';
 import {
   MAX_CATALOG_OFFSET,
   ProductReviewInput,
@@ -351,7 +353,7 @@ export class CatalogService {
         this.prisma.product.findMany({
           where: { ...where, id: { in: ids } },
           include: {
-            variants: true,
+            variants: { select: publicProductVariantSelect },
             images: { orderBy: { position: 'asc' } },
             category: true,
             shop: { select: publicShopSelect },
@@ -369,20 +371,22 @@ export class CatalogService {
         const product = productById.get(id);
         return product ? [product] : [];
       });
-<<<<<<< HEAD
-
-      return { items: this.withProductRatings(items), total, page, pageSize };
-=======
-      const items = this.withProductPromotions(this.withProductRatings(allItems), activePromotions).slice((page - 1) * pageSize, page * pageSize);
-      return { items, total, page, pageSize };
->>>>>>> upstream/admin/refonte-modules
+      return {
+        items: this.withProductPromotions(
+          withProductRatings(items),
+          activePromotions,
+        ),
+        total,
+        page,
+        pageSize,
+      };
     }
 
     const [items, total] = await Promise.all([
       this.prisma.product.findMany({
         where,
         include: {
-          variants: true,
+          variants: { select: publicProductVariantSelect },
           images: { orderBy: { position: 'asc' } },
           category: true,
           shop: { select: publicShopSelect },
@@ -396,7 +400,7 @@ export class CatalogService {
       this.prisma.product.count({ where }),
     ]);
 
-    return { items: this.withProductPromotions(this.withProductRatings(items), activePromotions), total, page, pageSize };
+    return { items: this.withProductPromotions(withProductRatings(items), activePromotions), total, page, pageSize };
   }
 
   publicCategories() {
@@ -421,7 +425,7 @@ export class CatalogService {
         shop: publicShopWhere(),
       },
       include: {
-        variants: true,
+        variants: { select: publicProductVariantSelect },
         images: { orderBy: { position: 'asc' } },
         category: true,
         shop: { select: publicShopSelect },
@@ -434,7 +438,7 @@ export class CatalogService {
       throw new NotFoundException('Produit public introuvable.');
     }
 
-    return this.withProductRatings([product])[0];
+    return withProductRatings([product])[0];
   }
 
   async followShop(shopId: string, userId: string) {
@@ -482,20 +486,6 @@ export class CatalogService {
     });
   }
 
-<<<<<<< HEAD
-  private withProductRatings<T extends { reviews?: Array<{ rating: number }> }>(products: T[]) {
-    return products.map(({ reviews, ...product }) => {
-      if (!reviews) return product;
-
-      return {
-        ...product,
-        ratingAverage: reviews.length
-          ? Number((reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(1))
-          : null,
-        ratingCount: reviews.length,
-      };
-    });
-=======
   private withProductPromotions<T extends { id: string; shopId: string }>(products: T[], promotions: Array<{
     id: string; name: string; scope: string; shopId: string | null;
     discountType: string; discountValue: Prisma.Decimal; productIds: string[];
@@ -516,14 +506,5 @@ export class CatalogService {
       } : null };
     });
   }
-  private withProductRatings<T extends { reviews: Array<{ rating: number }> }>(products: T[]) {
-    return products.map(({ reviews, ...product }) => ({
-      ...product,
-      ratingAverage: reviews.length
-        ? Number((reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(1))
-        : null,
-      ratingCount: reviews.length,
-    }));
->>>>>>> upstream/admin/refonte-modules
-  }
+
 }

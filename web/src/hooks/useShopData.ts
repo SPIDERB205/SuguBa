@@ -14,6 +14,9 @@ export function useShopData(view: View, selectedShopId: string) {
   const [shopDetailError, setShopDetailError] = useState('');
   const [shopPage, setShopPage] = useState(1);
   const [shopsRefresh, setShopsRefresh] = useState(0);
+  const [shopsSearch, setShopsSearch] = useState('');
+  const [shopsNeighborhood, setShopsNeighborhood] = useState('');
+  const [shopsVerifiedOnly, setShopsVerifiedOnly] = useState(false);
   const [shopsError, setShopsError] = useState('');
   const [shopsLoading, setShopsLoading] = useState(true);
 
@@ -21,14 +24,18 @@ export function useShopData(view: View, selectedShopId: string) {
     const controller = new AbortController();
     setShopsLoading(true);
     setShopsError('');
-    request<Page<Shop>>(`/catalog/shops?page=${shopPage}&pageSize=20`, { signal: controller.signal })
+    const params = new URLSearchParams({ page: String(shopPage), pageSize: '20' });
+    if (shopsSearch.trim()) params.set('q', shopsSearch.trim());
+    if (shopsNeighborhood.trim()) params.set('neighborhood', shopsNeighborhood.trim());
+    if (shopsVerifiedOnly) params.set('verifiedOnly', 'true');
+    request<Page<Shop>>(`/catalog/shops?${params.toString()}`, { signal: controller.signal })
       .then(setShops)
       .catch((err: unknown) => {
         if (!controller.signal.aborted) setShopsError(err instanceof Error ? err.message : 'Boutiques indisponibles.');
       })
       .finally(() => { if (!controller.signal.aborted) setShopsLoading(false); });
     return () => controller.abort();
-  }, [shopPage, shopsRefresh]);
+  }, [shopPage, shopsRefresh, shopsSearch, shopsNeighborhood, shopsVerifiedOnly]);
 
   // The profile is fetched only when entering a shop or selecting another shop.
   useEffect(() => {
@@ -73,5 +80,7 @@ export function useShopData(view: View, selectedShopId: string) {
     shopProductSort, setShopProductSort,
     shopDetailLoading, shopDetailError, shopPage, setShopPage,
     shopsRefresh, setShopsRefresh, shopsError, shopsLoading,
+    shopsSearch, setShopsSearch, shopsNeighborhood, setShopsNeighborhood,
+    shopsVerifiedOnly, setShopsVerifiedOnly,
   };
 }

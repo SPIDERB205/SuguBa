@@ -11,6 +11,7 @@ import { unlink } from 'fs/promises';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/types/request-user.type';
+import { publicProductVariantSelect } from '../common/product-variant.select';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductVariantDto } from './dto/create-product-variant.dto';
@@ -51,7 +52,7 @@ export class ProductsService {
       this.prisma.product.findMany({
         where,
         include: {
-          variants: true,
+          variants: { select: publicProductVariantSelect },
           images: { orderBy: { position: 'asc' } },
           shop: { select: publicShopSelect },
           shopCategory: { select: { id: true, name: true } },
@@ -163,7 +164,7 @@ export class ProductsService {
     const publicProduct = await this.prisma.product.findFirst({
       where: { id, isPublished: true, shop: publicShopWhere() },
       include: {
-        variants: true,
+        variants: { select: publicProductVariantSelect },
         images: { orderBy: { position: 'asc' } },
         category: true,
         shop: { select: publicShopSelect },

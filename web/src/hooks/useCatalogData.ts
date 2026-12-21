@@ -15,7 +15,10 @@ export function useCatalogData() {
   const [catalogMinPrice, setCatalogMinPrice] = useState(0);
   const [catalogMaxPrice, setCatalogMaxPrice] = useState<number | ''>('');
   const [catalogInStock, setCatalogInStock] = useState(false);
-  const [catalogSort, setCatalogSort] = useState<'recommended' | 'newest' | 'name' | 'price_asc' | 'price_desc' | 'promotions'>('recommended');
+  const [catalogSort, setCatalogSort] = useState<'recommended' | 'newest' | 'name' | 'price_asc' | 'price_desc' | 'best_selling' | 'promotions'>('recommended');
+  const [catalogRegion, setCatalogRegion] = useState('');
+  const [catalogNeighborhood, setCatalogNeighborhood] = useState('');
+  const [catalogMinRating, setCatalogMinRating] = useState<number | ''>('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,6 +34,9 @@ export function useCatalogData() {
     if (catalogMinPrice > 0) params.set('minPrice', String(catalogMinPrice));
     if (catalogMaxPrice !== '') params.set('maxPrice', String(catalogMaxPrice));
     if (catalogInStock) params.set('inStockOnly', 'true');
+    if (catalogRegion.trim()) params.set('region', catalogRegion.trim());
+    if (catalogNeighborhood.trim()) params.set('neighborhood', catalogNeighborhood.trim());
+    if (catalogMinRating !== '') params.set('minRating', String(catalogMinRating));
     request<Page<Product>>(`/catalog/products?${params.toString()}`, { signal: controller.signal })
       .then(setProducts)
       .catch((err: unknown) => {
@@ -38,7 +44,7 @@ export function useCatalogData() {
       })
       .finally(() => { if (!controller.signal.aborted) setCatalogLoading(false); });
     return () => controller.abort();
-  }, [productPage, catalogRefresh, catalogSearch, catalogCategoryId, catalogMinPrice, catalogMaxPrice, catalogInStock, catalogSort]);
+  }, [productPage, catalogRefresh, catalogSearch, catalogCategoryId, catalogMinPrice, catalogMaxPrice, catalogInStock, catalogSort, catalogRegion, catalogNeighborhood, catalogMinRating]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -57,6 +63,7 @@ export function useCatalogData() {
     selectedVariants, setSelectedVariants, catalogSearch, setCatalogSearch,
     catalogCategoryId, setCatalogCategoryId, catalogMinPrice, setCatalogMinPrice,
     catalogMaxPrice, setCatalogMaxPrice, catalogInStock, setCatalogInStock,
-    catalogSort, setCatalogSort,
+    catalogSort, setCatalogSort, catalogRegion, setCatalogRegion,
+    catalogNeighborhood, setCatalogNeighborhood, catalogMinRating, setCatalogMinRating,
   };
 }

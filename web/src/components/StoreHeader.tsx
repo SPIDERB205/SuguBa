@@ -19,10 +19,8 @@ const navigation: Array<{ key: View; label: string }> = [
   { key: 'home', label: 'Accueil' },
   { key: 'catalog', label: 'Catalogue' },
   { key: 'shops', label: 'Boutiques' },
-  { key: 'cart', label: 'Panier' },
   { key: 'orders', label: 'Mes commandes' },
   { key: 'favorites', label: 'Favoris' },
-  { key: 'messages', label: 'Messages' },
 ];
 
 export default function StoreHeader({
@@ -46,11 +44,18 @@ export default function StoreHeader({
         </button>
         <label className="header-search">
           <span aria-hidden="true">⌕</span>
-          <input aria-label="Rechercher un produit" placeholder="Rechercher un produit, une boutique ou un livreur…" value={catalogSearch} onFocus={onSearchFocus} onChange={(event) => onSearchChange(event.target.value)} />
+          <input
+            aria-label={view === 'shops' ? 'Rechercher une boutique' : 'Rechercher un produit'}
+            placeholder={view === 'shops' ? 'Rechercher une boutique (nom ou description)…' : 'Rechercher un produit…'}
+            value={catalogSearch}
+            onFocus={onSearchFocus}
+            onChange={(event) => onSearchChange(event.target.value)}
+          />
         </label>
         <div className="header-actions">
+          <span className="header-location" aria-label="Zone desservie : Bamako, Mali"><span aria-hidden="true">⌖</span> Bamako, Mali</span>
           <button type="button" className="header-cart" onClick={() => onNavigate('cart')}><span aria-hidden="true">🛒</span><b>Panier</b> ({cartCount})</button>
-          <button type="button" className="header-bell" onClick={() => onNavigate('messages')} aria-label="Messages">●</button>
+          <button type="button" className="header-bell" onClick={() => onNavigate('messages')} aria-label="Messages" title="Messages">✉</button>
           <button type="button" className="account-button" onClick={() => onNavigate('account')}><span aria-hidden="true">👤</span><span><strong>{user?.name ?? 'Mon compte'}</strong><small>{token ? 'Client' : 'Connexion'}</small></span></button>
         </div>
       </div>
@@ -65,7 +70,7 @@ export default function StoreHeader({
         </nav>
         <div className="merchant-actions">
           <button type="button" onClick={onOpenMerchantRegistration}>Devenir marchand</button>
-          <button type="button" className="merchant-follow" onClick={onOpenMerchantSpace}>Suivi commande</button>
+          <button type="button" className="merchant-follow" onClick={onOpenMerchantSpace}>Espace marchand</button>
         </div>
       </div>
     </header>

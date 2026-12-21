@@ -13,6 +13,11 @@ export const objectIdSchema = z
   .min(1, 'Le champ ne peut pas être vide.')
   .max(100, 'Le champ est trop long.');
 
+const booleanQuerySchema = z.union([
+  z.boolean(),
+  z.enum(['true', 'false']).transform((value) => value === 'true'),
+]);
+
 export const loginSchema = z.object({
   id: objectIdSchema.optional(),
   identifier: z.string().trim()
@@ -189,13 +194,8 @@ export const shopQuerySchema = z.object({
   region: z.string().trim().max(100).optional().or(z.literal('')),
   neighborhood: z.string().trim().max(100).optional().or(z.literal('')),
   sellerType: sellerTypeSchema.optional(),
-  isVerified: z
-    .preprocess((value) => value === 'true' || value === true, z.boolean())
-    .optional(),
-  onlyPublished: z
-    .preprocess((value) => value === 'true' || value === true, z.boolean())
-    .optional()
-    .default(true),
+  isVerified: booleanQuerySchema.optional(),
+  onlyPublished: booleanQuerySchema.optional().default(true),
 });
 
 export const shopListQuerySchema = shopQuerySchema;
@@ -206,10 +206,7 @@ export const productListQuerySchema = z.object({
   categoryId: objectIdSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  onlyPublished: z
-    .preprocess((value) => value === 'true' || value === true, z.boolean())
-    .optional()
-    .default(false),
+  onlyPublished: booleanQuerySchema.optional().default(false),
 });
 
 export const productQuerySchema = z.object({
@@ -219,10 +216,7 @@ export const productQuerySchema = z.object({
   neighborhood: z.string().trim().max(100).optional().or(z.literal('')),
   minPrice: z.coerce.number().nonnegative().optional(),
   maxPrice: z.coerce.number().nonnegative().optional(),
-  inStockOnly: z
-    .preprocess((value) => value === 'true' || value === true, z.boolean())
-    .optional()
-    .default(false),
+  inStockOnly: booleanQuerySchema.optional().default(false),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -452,10 +446,7 @@ export const publicShopQuerySchema = z.object({
   q: z.string().trim().max(100).optional().or(z.literal('')),
   neighborhood: z.string().trim().max(100).optional(),
   region: z.string().trim().max(100).optional(),
-  verifiedOnly: z
-    .preprocess((value) => value === 'true' || value === true, z.boolean())
-    .optional()
-    .default(false),
+  verifiedOnly: booleanQuerySchema.optional().default(false),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -474,7 +465,7 @@ export const catalogQuerySchema = z.object({
   shopId: objectIdSchema.optional(),
   region: z.string().trim().max(100).optional().or(z.literal('')),
   neighborhood: z.string().trim().max(100).optional().or(z.literal('')),
-  shopCategoryId: objectIdSchema.optional(),
+  shopCategoryId: z.string().regex(/^c[a-z0-9]{24}$/).optional(),
   minPrice: catalogPriceSchema.optional(),
   maxPrice: catalogPriceSchema.optional(),
   sort: z.enum(['recommended', 'newest', 'name', 'price_asc', 'price_desc', 'best_selling', 'promotions']).default('recommended'),
@@ -486,10 +477,7 @@ export const catalogQuerySchema = z.object({
     .refine(Number.isSafeInteger, 'Le numéro de page doit être un entier sûr.')
     .default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  inStockOnly: z
-    .preprocess((value) => value === 'true' || value === true, z.boolean())
-    .optional()
-    .default(false),
+  inStockOnly: booleanQuerySchema.optional().default(false),
 }).superRefine((query, context) => {
   if (
     query.minPrice !== undefined &&

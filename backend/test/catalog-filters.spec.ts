@@ -5,9 +5,27 @@ import { catalogQuerySchema } from '../src/common/validation/schemas';
 
 type TestProduct = {
   id: string;
+  shopId: string;
   variants: Array<{ price: number; stockQty: number }>;
+  reviews?: Array<{ rating: number }>;
   shopCategoryId: string | null;
   shopCategory: { id: string; name: string } | null;
+  promotion: {
+    id: string;
+    name: string;
+    discountType: string;
+    discountValue: number;
+  } | null;
+};
+
+type TestPromotion = {
+  id: string;
+  name: string;
+  scope: string;
+  shopId: string | null;
+  discountType: string;
+  discountValue: number;
+  productIds: string[];
 };
 
 const product = (
@@ -15,15 +33,18 @@ const product = (
   variants: TestProduct['variants'] = [],
 ): TestProduct => ({
   id,
+  shopId: 'shop-1',
   variants,
   shopCategoryId: null,
   shopCategory: null,
+  promotion: null,
 });
 
 function createCatalogService(options?: {
   products?: TestProduct[];
   rankedIds?: string[];
   total?: number;
+  promotions?: TestPromotion[];
 }) {
   const prisma = {
     product: {
@@ -31,6 +52,9 @@ function createCatalogService(options?: {
       count: jest
         .fn()
         .mockResolvedValue(options?.total ?? options?.products?.length ?? 0),
+    },
+    promotion: {
+      findMany: jest.fn().mockResolvedValue(options?.promotions ?? []),
     },
     $queryRaw: jest
       .fn()
@@ -62,6 +86,142 @@ describe('public catalog filters and sorting', () => {
       region: { equals: 'Bamako', mode: 'insensitive' },
       neighborhood: { equals: 'Hamdallaye', mode: 'insensitive' },
     });
+  });
+
+  it('filters shop categories together with the selected shop', async () => {
+    const shopCategoryId = `c${'a'.repeat(24)}`;
+    const matchingProduct = {
+      ...product('matching'),
+      shopCategoryId,
+      shopCategory: { id: shopCategoryId, name: 'Accessoires' },
+    };
+    const otherCategoryProduct = {
+      ...product('other-category'),
+      shopCategoryId: `c${'b'.repeat(24)}`,
+      shopCategory: { id: `c${'b'.repeat(24)}`, name: 'Vêtements' },
+    };
+    const uncategorizedProduct = product('uncategorized');
+    const otherShopProduct = {
+      ...matchingProduct,
+      id: 'other-shop',
+      shopId: 'shop-2',
+    };
+    const databaseProducts = [
+      matchingProduct,
+      otherCategoryProduct,
+      uncategorizedProduct,
+      otherShopProduct,
+    ];
+    const { service, prisma } = createCatalogService({
+      products: databaseProducts,
+    });
+    prisma.product.findMany.mockImplementation(({ where }) =>
+      Promise.resolve(
+        databaseProducts.filter(
+          (candidate) =>
+            candidate.shopCategoryId === where.shopCategoryId &&
+            candidate.shopId === where.shopId,
+        ),
+      ),
+    );
+    prisma.product.count.mockImplementation(({ where }) =>
+      Promise.resolve(
+        databaseProducts.filter(
+          (candidate) =>
+            candidate.shopCategoryId === where.shopCategoryId &&
+            candidate.shopId === where.shopId,
+        ).length,
+      ),
+    );
+    const query = catalogQuerySchema.parse({ shopCategoryId, shopId: 'shop-1' });
+
+    const result = await service.publicProducts(query as CatalogQueryDto);
+
+    expect(result.items).toEqual([matchingProduct]);
+    expect(result.total).toBe(1);
+    expect(prisma.product.findMany.mock.calls[0][0].where).toMatchObject({
+      shopCategoryId,
+      shopId: 'shop-1',
+    });
+    expect(prisma.product.count.mock.calls[0][0].where).toEqual(
+      prisma.product.findMany.mock.calls[0][0].where,
+    );
+  });
+
+  it('returns no products for a valid but nonexistent shop category ID', async () => {
+    const shopCategoryId = `c${'z'.repeat(24)}`;
+    const { service, prisma } = createCatalogService();
+    const query = catalogQuerySchema.parse({ shopCategoryId });
+
+    await expect(
+      service.publicProducts(query as CatalogQueryDto),
+    ).resolves.toMatchObject({ items: [], total: 0 });
+    expect(prisma.product.findMany.mock.calls[0][0].where.shopCategoryId).toBe(
+      shopCategoryId,
+    );
+  });
+
+  it('filters shop categories in the SQL price-sorting path', async () => {
+    const shopCategoryId = `c${'a'.repeat(24)}`;
+    const matchingProduct = {
+      ...product('matching', [{ price: 100, stockQty: 2 }]),
+      shopCategoryId,
+      shopCategory: { id: shopCategoryId, name: 'Accessoires' },
+    };
+    const { service, prisma } = createCatalogService({
+      products: [
+        matchingProduct,
+        {
+          ...product('other-category', [{ price: 80, stockQty: 2 }]),
+          shopCategoryId: `c${'b'.repeat(24)}`,
+        },
+        product('uncategorized', [{ price: 60, stockQty: 2 }]),
+      ],
+      rankedIds: ['matching'],
+      total: 1,
+    });
+    const query = catalogQuerySchema.parse({
+      shopCategoryId,
+      shopId: 'shop-1',
+      sort: 'price_asc',
+    });
+
+    const result = await service.publicProducts(query as CatalogQueryDto);
+
+    const sql = prisma.$queryRaw.mock.calls[0][0];
+    expect(result.items).toEqual([matchingProduct]);
+    expect(sql.text).toMatch(/p\."shop_category_id" = \$\d+/);
+    expect(sql.values).toContain(shopCategoryId);
+    expect(sql.values).toContain('shop-1');
+    expect(prisma.product.findMany.mock.calls[0][0].where).toMatchObject({
+      shopCategoryId,
+      shopId: 'shop-1',
+      id: { in: ['matching'] },
+    });
+  });
+
+  it('does not restrict products by shop category when that filter is omitted', async () => {
+    const products = [
+      {
+        ...product('categorized'),
+        shopCategoryId: `c${'a'.repeat(24)}`,
+      },
+      {
+        ...product('other-category'),
+        shopCategoryId: `c${'b'.repeat(24)}`,
+      },
+      product('uncategorized'),
+    ];
+    const { service, prisma } = createCatalogService({ products });
+
+    const result = await service.publicProducts(
+      catalogQuerySchema.parse({}) as CatalogQueryDto,
+    );
+
+    expect(result.items).toEqual(products);
+    expect(
+      prisma.product.findMany.mock.calls[0][0].where,
+    ).not.toHaveProperty('shopCategoryId');
   });
 
   it.each([
@@ -188,6 +348,77 @@ describe('public catalog filters and sorting', () => {
     expect(prisma.product.findMany.mock.calls[0][0].include.shopCategory).toEqual({
       select: { id: true, name: true },
     });
+  });
+
+  it('keeps SQL price order and pagination while adding ratings and applicable promotions', async () => {
+    const cheaper = {
+      ...product('cheaper', [{ price: 100, stockQty: 2 }]),
+      reviews: [{ rating: 5 }, { rating: 4 }],
+    };
+    const dearer = {
+      ...product('dearer', [{ price: 200, stockQty: 3 }]),
+      reviews: [{ rating: 3 }],
+    };
+    const { service, prisma } = createCatalogService({
+      products: [dearer, cheaper],
+      rankedIds: ['cheaper', 'dearer'],
+      total: 5,
+      promotions: [
+        {
+          id: 'shop-promotion',
+          name: 'Promotion boutique',
+          scope: 'SHOP',
+          shopId: 'shop-1',
+          discountType: 'PERCENTAGE',
+          discountValue: 10,
+          productIds: ['cheaper'],
+        },
+        {
+          id: 'platform-promotion',
+          name: 'Promotion plateforme',
+          scope: 'PLATFORM',
+          shopId: null,
+          discountType: 'FIXED',
+          discountValue: 500,
+          productIds: ['dearer'],
+        },
+      ],
+    });
+
+    const result = await service.publicProducts(
+      catalogQuerySchema.parse({
+        sort: 'price_asc',
+        page: '2',
+        pageSize: '2',
+      }) as CatalogQueryDto,
+    );
+
+    expect(result.items).toMatchObject([
+      {
+        id: 'cheaper',
+        ratingAverage: 4.5,
+        ratingCount: 2,
+        promotion: {
+          id: 'shop-promotion',
+          discountType: 'PERCENTAGE',
+          discountValue: 10,
+        },
+      },
+      {
+        id: 'dearer',
+        ratingAverage: 3,
+        ratingCount: 1,
+        promotion: {
+          id: 'platform-promotion',
+          discountType: 'FIXED',
+          discountValue: 500,
+        },
+      },
+    ]);
+    expect(result).toMatchObject({ total: 5, page: 2, pageSize: 2 });
+    expect(prisma.$queryRaw.mock.calls[0][0].values.slice(-2)).toEqual([2, 2]);
+    expect(prisma.product.findMany.mock.calls[0][0]).not.toHaveProperty('skip');
+    expect(prisma.product.findMany.mock.calls[0][0]).not.toHaveProperty('take');
   });
 
   it('sorts by the minimum available variant price descending', async () => {
